@@ -30,17 +30,29 @@ if (profile !== 'debug' && profile !== 'release') {
   process.exit(1)
 }
 
-function resolveCargoBinary() {
+function resolveRustBinary(name) {
   if (process.platform === 'win32' && process.env.USERPROFILE) {
-    const userCargo = path.join(process.env.USERPROFILE, '.cargo', 'bin', 'cargo.exe')
-    if (fs.existsSync(userCargo)) return userCargo
+    const userBin = path.join(process.env.USERPROFILE, '.cargo', 'bin', `${name}.exe`)
+    if (fs.existsSync(userBin)) return userBin
   }
-  return 'cargo'
+  return name
 }
 
 function resolveTargetTriple() {
   if (targetTriple.trim()) return targetTriple.trim()
-  const rustc = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
+  const rustcBin = resolveRustBinary('rustc')
+  let rustc
+  try {
+    rustc = execFileSync(rustcBin, ['-vV'], { encoding: 'utf8' })
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      console.error(
+        '[sidecar] Error: `rustc` was not found. Install Rust via https://rustup.rs/ (plus Microsoft C++ Build Tools on Windows) and restart your terminal.'
+      )
+      process.exit(1)
+    }
+    throw err
+  }
   const match = rustc.match(/^host:\s*(.+)$/m)
   if (!match) {
     throw new Error('Could not determine host target triple from `rustc -vV`.')
@@ -51,7 +63,7 @@ function resolveTargetTriple() {
 const triple = resolveTargetTriple()
 const isWindowsTarget = triple.includes('windows')
 const ext = isWindowsTarget ? '.exe' : ''
-const cargo = resolveCargoBinary()
+const cargo = resolveRustBinary('cargo')
 const manifestPath = path.join(root, 'src-tauri', 'Cargo.toml')
 
 const cargoArgs = ['build', '--manifest-path', manifestPath, '-p', 'dockyard-mcp-stdio']
