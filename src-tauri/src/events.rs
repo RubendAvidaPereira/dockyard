@@ -1,0 +1,20 @@
+pub const ENGINE_EVENT: &str = "engine:event";
+pub const ENGINE_STATUS_CHANGED: &str = "engine:status-changed";
+
+pub const LOGS_DATA: &str = "logs:data";
+pub const LOGS_END: &str = "logs:end";
+pub const LOGS_MULTI_BATCH: &str = "logs:multi-batch";
+
+pub const STATS_DATA: &str = "stats:data";
+
+pub const EXEC_DATA: &str = "exec:data";
+pub const EXEC_EXIT: &str = "exec:exit";
+
+pub const IMAGES_PULL_PROGRESS: &str = "images:pull-progress";
+
+pub const STACKS_OUTPUT: &str = "stacks:output";
+pub const STACKS_OP_STATUS: &str = "stacks:op-status";
+
+pub const WINDOW_NAVIGATE: &str = "window:navigate";
+pub const SETTINGS_CHANGED: &str = "settings:changed";
+pub const UPDATER_PROGRESS: &str = "updater:progress";

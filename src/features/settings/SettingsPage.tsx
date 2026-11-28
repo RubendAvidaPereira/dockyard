@@ -1,0 +1,712 @@
+import React, { useEffect, useState } from 'react'
+import { getVersion } from '@tauri-apps/api/app'
+import {
+  ArrowUpCircle,
+  Bot,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Monitor,
+  Power,
+  RefreshCw,
+  Save,
+  TerminalSquare
+} from 'lucide-react'
+import type { ConnectionMode, ThemeMode } from '@/domain/types'
+import { useAppStore } from '@/app/store/appStore'
+import { useAppUpdater } from '@/hooks/useAppUpdater'
+import {
+  useEngineStatus,
+  useMcpStatus,
+  usePlatformInfo,
+  useSettings,
+  useWslDistros
+} from '@/hooks/useDockerQueries'
+import { Badge, Button } from '@/components/ui'
+import { DaemonConfigSection } from '@/features/settings/components/DaemonConfigSection'
+import { buildMcpConfigSnippet, buildMcpEndpointUrl } from '@/utils/mcpConfig'
+
+export const Settings: React.FC = () => {
+  const { setTheme, addToast, settingsSectionTarget, clearSettingsSectionTarget } = useAppStore()
+  const { data: platform } = usePlatformInfo()
+  const isLinux = platform?.os === 'linux'
+  const supportsWsl = platform?.supportsWsl ?? !isLinux
+  const { data: settings, refetch: refetchSettings } = useSettings()
+  const { data: engineStatus, refetch: refetchEngine } = useEngineStatus()
+  const { data: mcpStatus, refetch: refetchMcpStatus } = useMcpStatus()
+  const {
+    data: wslDistros = [],
+    refetch: refetchDistros,
+    isFetching: scanningWsl
+  } = useWslDistros(supportsWsl)
+
+  const [mode, setMode] = useState<ConnectionMode>('auto')
+  const [wslDistro, setWslDistro] = useState<string>('')
+  const [customHost, setCustomHost] = useState<string>('')
+  const [themeChoice, setThemeChoice] = useState<ThemeMode>('dark')
+  const [logBufferLimit, setLogBufferLimit] = useState<number>(2000)
+  const [mcpEnabled, setMcpEnabled] = useState<boolean>(true)
+  const [mcpPort, setMcpPort] = useState<number>(47832)
+  const [mcpAuthToken, setMcpAuthToken] = useState<string>('')
+  const [showMcpToken, setShowMcpToken] = useState<boolean>(false)
+  const [launchAtStartup, setLaunchAtStartup] = useState<boolean>(false)
+  const [startMinimized, setStartMinimized] = useState<boolean>(false)
+  const [minimizeToTrayOnClose, setMinimizeToTrayOnClose] = useState<boolean>(true)
+  const [trayNotifications, setTrayNotifications] = useState<boolean>(true)
+  const [volumeHelperImage, setVolumeHelperImage] = useState<string>('auto')
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(true)
+  const [appVersion, setAppVersion] = useState<string>('dev')
+  const [saving, setSaving] = useState(false)
+
+  const {
+    status: updateStatus,
+    updateInfo,
+    lastCheckedAt,
+    checkForUpdates,
+    setModalOpen: setUpdateModalOpen
+  } = useAppUpdater()
+
+  useEffect(() => {
+    let active = true
+    void getVersion()
+      .then((v) => {
+        if (active && v) setAppVersion(v)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (settings) {
+      setMode(settings.connection.mode)
+      setWslDistro(settings.connection.wslDistro ?? '')
+      setCustomHost(settings.connection.customHost ?? '')
+      setThemeChoice(settings.theme)
+      setLogBufferLimit(settings.logBufferLimit)
+      setMcpEnabled(settings.mcp?.enabled ?? true)
+      setMcpPort(settings.mcp?.port ?? 47832)
+      setMcpAuthToken(settings.mcp?.authToken ?? '')
+      setLaunchAtStartup(settings.launchAtStartup ?? false)
+      setStartMinimized(settings.startMinimized ?? false)
+      setMinimizeToTrayOnClose(settings.minimizeToTrayOnClose ?? true)
+      setTrayNotifications(settings.trayNotifications ?? true)
+      setVolumeHelperImage(settings.volumeHelperImage ?? 'auto')
+      setAutoCheckUpdates(settings.autoCheckUpdates ?? true)
+    }
+  }, [settings])
+
+  useEffect(() => {
+    if (!settingsSectionTarget) return
+    const el = document.getElementById(settingsSectionTarget)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    clearSettingsSectionTarget()
+  }, [settingsSectionTarget, clearSettingsSectionTarget])
+
+  const handleGenerateToken = async (): Promise<void> => {
+    const token = await window.harbor.generateMcpToken()
+    setMcpAuthToken(token)
+    setShowMcpToken(true)
+  }
+
+  const handleCopyMcpConfig = async (): Promise<void> => {
+    const url = buildMcpEndpointUrl(mcpPort)
+    const snippet = buildMcpConfigSnippet(mcpPort, mcpAuthToken)
+    await navigator.clipboard.writeText(snippet)
+    addToast({
+      title: 'MCP config copied',
+      description: `Copied HTTP MCP configuration for ${url}`,
+      variant: 'success'
+    })
+  }
+
+  const handleCopyMcpEndpoint = async (): Promise<void> => {
+    const url = buildMcpEndpointUrl(mcpPort)
+    await navigator.clipboard.writeText(url)
+    addToast({
+      title: 'MCP endpoint copied',
+      description: url,
+      variant: 'success'
+    })
+  }
+
+  const handleToggleStartup = async (nextEnabled: boolean, nextMinimized: boolean): Promise<void> => {
+    setLaunchAtStartup(nextEnabled)
+    setStartMinimized(nextMinimized)
+    try {
+      await window.harbor.updateSettings({
+        launchAtStartup: nextEnabled,
+        startMinimized: nextMinimized
+      })
+      await refetchSettings()
+      addToast({
+        title: 'Startup updated',
+        description: nextEnabled
+          ? 'Dockyard will start automatically when you sign in'
+          : 'Automatic startup disabled',
+        variant: 'success'
+      })
+    } catch (err) {
+      addToast({
+        title: 'Startup update failed',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'danger'
+      })
+    }
+  }
+
+  const handleSaveAndConnect = async (): Promise<void> => {
+    setSaving(true)
+    try {
+      const normalizedPort = Math.min(65535, Math.max(1024, Number(mcpPort) || 47832))
+      setMcpPort(normalizedPort)
+
+      await window.harbor.updateSettings({
+        theme: themeChoice,
+        logBufferLimit,
+        launchAtStartup,
+        startMinimized,
+        minimizeToTrayOnClose,
+        trayNotifications,
+        volumeHelperImage: volumeHelperImage.trim() || 'auto',
+        autoCheckUpdates,
+        mcp: {
+          enabled: mcpEnabled,
+          port: normalizedPort,
+          authToken: mcpAuthToken.trim() || undefined
+        }
+      })
+      setTheme(themeChoice)
+
+      const status = await window.harbor.switchEngine({
+        mode,
+        wslDistro: mode === 'wsl' ? wslDistro : undefined,
+        customHost: mode === 'custom' ? customHost : undefined
+      })
+
+      await Promise.all([refetchSettings(), refetchEngine(), refetchMcpStatus()])
+
+      if (status.connected) {
+        addToast({
+          title: 'Settings saved',
+          description: `Connected to ${status.targetLabel}`,
+          variant: 'success'
+        })
+      } else {
+        addToast({
+          title: 'Settings saved, engine offline',
+          description: status.error || 'Unable to reach Docker Engine',
+          variant: 'warning'
+        })
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="p-6 space-y-6 max-w-3xl mx-auto">
+      <div>
+        <h1 className="text-lg font-semibold text-primary">Settings</h1>
+        <p className="text-xs text-secondary">
+          {isLinux
+            ? 'Configure Linux Docker Engine connections, daemon.json insecure registries, pastel theme, and log preferences.'
+            : 'Configure Windows or WSL2 Docker Engine connections, daemon.json insecure registries, pastel theme, and log preferences.'}
+        </p>
+      </div>
+
+      {/* Docker Engine Connection */}
+      <div className="rounded-xl bg-surface border border-border p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-primary">Docker Engine Connection</h2>
+            <p className="text-xs text-secondary">
+              Active: <span className="font-mono text-primary">{engineStatus?.targetLabel}</span>
+            </p>
+          </div>
+          <Badge variant={engineStatus?.connected ? 'success' : 'danger'}>
+            {engineStatus?.connected ? 'Connected' : 'Offline'}
+          </Badge>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          {(isLinux
+            ? [
+                {
+                  id: 'auto',
+                  title: 'Auto-Detect',
+                  desc: 'DOCKER_HOST, /var/run/docker.sock, or Rootless'
+                },
+                {
+                  id: 'unix',
+                  title: 'Linux Unix Socket',
+                  desc: '/var/run/docker.sock'
+                },
+                {
+                  id: 'custom',
+                  title: 'Custom Host',
+                  desc: 'unix://, tcp://, http://, or https://'
+                }
+              ]
+            : [
+                { id: 'auto', title: 'Auto-Detect', desc: 'Windows pipe first, then WSL2' },
+                { id: 'windows', title: 'Windows Named Pipe', desc: '//./pipe/docker_engine' },
+                { id: 'wsl', title: 'WSL2 Distribution', desc: 'Relay to /var/run/docker.sock' },
+                { id: 'custom', title: 'Custom Host', desc: 'tcp://, npipe://, or unix://' }
+              ]
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setMode(opt.id as ConnectionMode)}
+              className={`text-left p-3 rounded-xl border transition-colors ${
+                mode === opt.id
+                  ? 'bg-accent-soft border-accent/50 text-primary'
+                  : 'bg-base/50 border-border text-secondary hover:text-primary'
+              }`}
+            >
+              <div className="font-semibold text-primary">{opt.title}</div>
+              <div className="text-[11px] font-mono mt-0.5">{opt.desc}</div>
+            </button>
+          ))}
+        </div>
+
+        {mode === 'wsl' && (
+          <div className="p-4 rounded-xl bg-base/60 border border-border space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-primary flex items-center gap-1.5">
+                <TerminalSquare className="w-3.5 h-3.5 text-accent" />
+                Select WSL2 Distribution
+              </span>
+              <Button size="sm" variant="ghost" onClick={() => refetchDistros()}>
+                <RefreshCw className={`w-3 h-3 ${scanningWsl ? 'animate-spin' : ''}`} />
+                Scan
+              </Button>
+            </div>
+
+            {wslDistros.length === 0 ? (
+              <p className="text-xs text-secondary">
+                No WSL2 distributions detected. Ensure WSL is installed on Windows.
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {wslDistros.map((d) => (
+                  <label
+                    key={d.name}
+                    className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer text-xs ${
+                      wslDistro === d.name
+                        ? 'bg-accent-soft border-accent/40 text-primary'
+                        : 'bg-surface border-border text-secondary'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="wslDistro"
+                        checked={wslDistro === d.name}
+                        onChange={() => setWslDistro(d.name)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span className="font-mono text-primary">{d.name}</span>
+                    </span>
+                    <Badge variant={d.hasDockerSocket ? 'success' : 'muted'}>
+                      {d.hasDockerSocket ? 'docker.sock ready' : 'no docker.sock'}
+                    </Badge>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {mode === 'custom' && (
+          <div>
+            <label className="block text-xs text-secondary mb-1">Custom DOCKER_HOST</label>
+            <input
+              value={customHost}
+              onChange={(e) => setCustomHost(e.target.value)}
+              placeholder="tcp://127.0.0.1:2375"
+              className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Docker Daemon Configuration (daemon.json) */}
+      <DaemonConfigSection wslDistro={mode === 'wsl' && wslDistro ? wslDistro : undefined} />
+
+      {/* Startup */}
+      <div className="rounded-xl bg-surface border border-border p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-primary flex items-center gap-2">
+              <Power className="w-4 h-4 text-accent" />
+              Startup
+            </h2>
+            <p className="text-xs text-secondary">
+              {isLinux
+                ? 'Automatically launch Dockyard when you sign in to your desktop session.'
+                : 'Automatically launch Dockyard when you sign in to Windows.'}
+            </p>
+          </div>
+          <Badge variant={launchAtStartup ? 'success' : 'muted'}>
+            {launchAtStartup ? 'Enabled' : 'Disabled'}
+          </Badge>
+        </div>
+
+        <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+          <div>
+            <div className="text-xs font-medium text-primary">Launch Dockyard at startup</div>
+            <div className="text-[11px] text-secondary mt-0.5">
+              {isLinux
+                ? 'Creates an XDG autostart entry in ~/.config/autostart/dockyard.desktop.'
+                : 'Registers Dockyard in your Windows user startup apps.'}
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={launchAtStartup}
+              onChange={(e) => void handleToggleStartup(e.target.checked, startMinimized)}
+              className="accent-[var(--accent)] w-4 h-4"
+            />
+            {launchAtStartup ? 'Enabled' : 'Disabled'}
+          </label>
+        </div>
+
+        <div
+          className={`flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border transition-opacity ${
+            launchAtStartup ? '' : 'opacity-50'
+          }`}
+        >
+          <div>
+            <div className="text-xs font-medium text-primary">Start minimized to system tray</div>
+            <div className="text-[11px] text-secondary mt-0.5">
+              Start Dockyard hidden in the system tray when launched at login.
+            </div>
+          </div>
+          <label
+            className={`inline-flex items-center gap-2 text-xs text-primary ${
+              launchAtStartup ? 'cursor-pointer' : 'cursor-not-allowed'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={startMinimized}
+              disabled={!launchAtStartup}
+              onChange={(e) => void handleToggleStartup(launchAtStartup, e.target.checked)}
+              className="accent-[var(--accent)] w-4 h-4"
+            />
+            {startMinimized ? 'On' : 'Off'}
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+          <div>
+            <div className="text-xs font-medium text-primary">
+              Keep running in system tray when window is closed
+            </div>
+            <div className="text-[11px] text-secondary mt-0.5">
+              Closing the window hides Dockyard to the tray instead of exiting. Right-click the tray icon to quit.
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={minimizeToTrayOnClose}
+              onChange={(e) => setMinimizeToTrayOnClose(e.target.checked)}
+              className="accent-[var(--accent)] w-4 h-4"
+            />
+            {minimizeToTrayOnClose ? 'On' : 'Off'}
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+          <div>
+            <div className="text-xs font-medium text-primary">Show tray status notifications</div>
+            <div className="text-[11px] text-secondary mt-0.5">
+              {isLinux
+                ? 'Display desktop notifications for background startup, engine switches, and stack launches.'
+                : 'Display Windows toast alerts for background startup, engine switches, and stack launches.'}
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={trayNotifications}
+              onChange={(e) => setTrayNotifications(e.target.checked)}
+              className="accent-[var(--accent)] w-4 h-4"
+            />
+            {trayNotifications ? 'On' : 'Off'}
+          </label>
+        </div>
+      </div>
+
+      {/* Appearance & Logs */}
+      <div className="rounded-xl bg-surface border border-border p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-primary">Appearance & Preferences</h2>
+
+        <div>
+          <label className="block text-xs text-secondary mb-2">
+            Pastel-Blue Color Theme
+          </label>
+          <div className="grid grid-cols-3 gap-2.5 text-xs">
+            {[
+              { id: 'dark', label: 'Dark (Slate Mist)' },
+              { id: 'light', label: 'Light (Morning Mist)' },
+              { id: 'system', label: 'System Default' }
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setThemeChoice(t.id as ThemeMode)
+                  setTheme(t.id as ThemeMode)
+                }}
+                className={`p-2.5 rounded-lg border font-medium transition-colors flex items-center justify-center gap-1.5 ${
+                  themeChoice === t.id
+                    ? 'bg-accent-soft border-accent/50 text-accent'
+                    : 'bg-base/50 border-border text-secondary hover:text-primary'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs text-secondary mb-1">
+            Log Viewer Buffer Limit (lines per container)
+          </label>
+          <input
+            type="number"
+            min={200}
+            max={10000}
+            step={200}
+            value={logBufferLimit}
+            onChange={(e) => setLogBufferLimit(Number(e.target.value) || 2000)}
+            className="w-40 px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs text-secondary mb-1">
+            Volume Inspection Helper Image
+          </label>
+          <input
+            value={volumeHelperImage}
+            onChange={(e) => setVolumeHelperImage(e.target.value)}
+            placeholder="auto"
+            className="w-64 px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+          />
+          <p className="text-[11px] text-secondary mt-1">
+            Use <code className="font-mono text-primary">auto</code> to reuse local alpine/busybox or pull busybox:musl, or specify a custom image for offline environments.
+          </p>
+        </div>
+      </div>
+
+      {/* MCP Server (AI Agent Integration) */}
+      <div id="mcp-settings" className="rounded-xl bg-surface border border-border p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-primary flex items-center gap-2">
+              <Bot className="w-4 h-4 text-accent" />
+              MCP Server (AI Agent Integration)
+            </h2>
+            <p className="text-xs text-secondary">
+              Expose Dockyard tools over local Streamable HTTP for coding agents.
+            </p>
+          </div>
+          <Badge variant={mcpStatus?.running ? 'success' : mcpStatus?.error ? 'danger' : 'muted'}>
+            {mcpStatus?.running ? 'Listening' : mcpStatus?.error ? 'Error' : 'Stopped'}
+          </Badge>
+        </div>
+
+        <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+          <div>
+            <div className="text-xs font-medium text-primary">Enable Embedded MCP Server</div>
+            <div className="text-[11px] font-mono text-secondary mt-0.5">
+              http://127.0.0.1:{mcpPort}/mcp
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={mcpEnabled}
+              onChange={(e) => setMcpEnabled(e.target.checked)}
+              className="accent-[var(--accent)] w-4 h-4"
+            />
+            {mcpEnabled ? 'Enabled' : 'Disabled'}
+          </label>
+        </div>
+
+        {mcpStatus?.error && (
+          <p className="text-xs text-danger font-mono bg-danger/10 border border-danger/30 rounded-lg px-3 py-2">
+            {mcpStatus.error}
+          </p>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs text-secondary mb-1">Localhost Port</label>
+            <input
+              type="number"
+              min={1024}
+              max={65535}
+              value={mcpPort}
+              onChange={(e) => setMcpPort(Number(e.target.value) || 47832)}
+              className="w-full px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="block text-xs text-secondary mb-1">
+              Bearer Auth Token (optional)
+            </label>
+            <div className="flex items-center gap-1.5">
+              <input
+                type={showMcpToken ? 'text' : 'password'}
+                value={mcpAuthToken}
+                onChange={(e) => setMcpAuthToken(e.target.value)}
+                placeholder="Leave blank for unauthenticated localhost access"
+                className="flex-1 px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                onClick={() => setShowMcpToken((v) => !v)}
+                title={showMcpToken ? 'Hide token' : 'Show token'}
+              >
+                {showMcpToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </Button>
+              <Button size="sm" variant="ghost" type="button" onClick={handleGenerateToken}>
+                <KeyRound className="w-3.5 h-3.5" />
+                Generate
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between pt-1 gap-2 flex-wrap">
+          <span className="text-[11px] text-secondary">
+            Save &amp; Apply to start/restart the MCP listener with updated settings.
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button size="sm" variant="ghost" type="button" onClick={handleCopyMcpEndpoint}>
+              <Copy className="w-3.5 h-3.5" />
+              Copy Endpoint
+            </Button>
+            <Button size="sm" variant="ghost" type="button" onClick={handleCopyMcpConfig}>
+              <Copy className="w-3.5 h-3.5" />
+              Copy MCP Config
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Updates */}
+      <div id="updates-settings" className="rounded-xl bg-surface border border-border p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-primary flex items-center gap-2">
+              <ArrowUpCircle className="w-4 h-4 text-accent" />
+              Software Updates
+            </h2>
+            <p className="text-xs text-secondary">
+              Current version: <span className="font-mono text-primary">v{appVersion}</span>
+              {lastCheckedAt ? ` · Last checked ${new Date(lastCheckedAt).toLocaleTimeString()}` : ''}
+            </p>
+          </div>
+          <Badge
+            variant={
+              updateInfo?.available
+                ? 'accent'
+                : updateStatus === 'error'
+                  ? 'danger'
+                  : updateStatus === 'up-to-date'
+                    ? 'success'
+                    : 'muted'
+            }
+          >
+            {updateInfo?.available && updateInfo.version
+              ? `v${updateInfo.version} available`
+              : updateStatus === 'checking'
+                ? 'Checking...'
+                : updateStatus === 'up-to-date'
+                  ? 'Up to date'
+                  : updateStatus === 'error'
+                    ? 'Check failed'
+                    : 'Idle'}
+          </Badge>
+        </div>
+
+        <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+          <div>
+            <div className="text-xs font-medium text-primary">
+              Automatically check for updates
+            </div>
+            <div className="text-[11px] text-secondary mt-0.5">
+              Checks GitHub Releases on startup and periodically in the background.
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={autoCheckUpdates}
+              onChange={(e) => setAutoCheckUpdates(e.target.checked)}
+              className="accent-[var(--accent)] w-4 h-4"
+            />
+            {autoCheckUpdates ? 'Enabled' : 'Disabled'}
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-[11px] text-secondary">
+            {updateInfo?.installMode === 'portable'
+              ? 'Portable edition opens the GitHub Release page to download the latest ZIP.'
+              : updateInfo?.installMode === 'manual'
+                ? 'Linux/manual builds notify and link directly to the latest GitHub Release.'
+                : 'Installed builds download and apply updates directly from GitHub Releases.'}
+          </span>
+          <div className="flex items-center gap-2">
+            {updateInfo?.available && (
+              <Button
+                size="sm"
+                variant="primary"
+                type="button"
+                onClick={() => setUpdateModalOpen(true)}
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                Update Available
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              type="button"
+              disabled={updateStatus === 'checking'}
+              onClick={() => void checkForUpdates({ silent: false })}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
+              {updateStatus === 'checking' ? 'Checking...' : 'Check for Updates'}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <Button variant="primary" onClick={handleSaveAndConnect} disabled={saving}>
+          <Save className="w-4 h-4" />
+          {saving ? 'Applying...' : 'Save & Apply'}
+        </Button>
+      </div>
+    </div>
+  )
+}

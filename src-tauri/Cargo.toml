@@ -1,0 +1,50 @@
+[workspace]
+members = [
+  "crates/dockyard-domain",
+  "crates/dockyard-core",
+  "crates/dockyard-mcp",
+  "crates/dockyard-mcp-stdio",
+  "."
+]
+resolver = "2"
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[package]
+name = "dockyard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "Dockyard"
+path = "src/main.rs"
+
+[lib]
+name = "dockyard_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+dockyard-domain = { path = "crates/dockyard-domain" }
+dockyard-core = { path = "crates/dockyard-core" }
+dockyard-mcp = { path = "crates/dockyard-mcp" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-updater = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.59", features = ["Win32_UI_Shell", "Win32_Foundation"] }

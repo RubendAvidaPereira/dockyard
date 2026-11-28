@@ -1,0 +1,15 @@
+[package]
+name = "dockyard-mcp-stdio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "dockyard-mcp-stdio"
+path = "src/main.rs"
+
+[dependencies]
+dockyard-core = { path = "../dockyard-core" }
+dockyard-mcp = { path = "../dockyard-mcp" }
+tokio = { version = "1", features = ["full"] }
+rmcp = { version = "3.12", features = ["server", "transport-io"] }

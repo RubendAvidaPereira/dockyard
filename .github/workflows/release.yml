@@ -1,0 +1,370 @@
+name: Release (Windows & Linux)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump mode (auto uses Conventional Commits since last v* tag)'
+        type: choice
+        required: false
+        default: auto
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+      explicit_version:
+        description: 'Optional exact version override (e.g. 1.2.3)'
+        type: string
+        required: false
+        default: ''
+      require_signature:
+        description: 'Fail build if Authenticode signing secrets are missing'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  prepare-release:
+    name: Compute Version, Tag & Sync Develop
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.bump.outputs.should_release }}
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
+      previous_tag: ${{ steps.bump.outputs.previous_tag }}
+      sha: ${{ steps.commit.outputs.sha }}
+
+    steps:
+      - name: Checkout main with full history
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Compute next semantic version and update manifests
+        id: bump
+        shell: bash
+        run: |
+          ARGS=(--bump "${{ inputs.bump || 'auto' }}" --github-output)
+          if [ -n "${{ inputs.explicit_version }}" ]; then
+            ARGS+=(--version "${{ inputs.explicit_version }}")
+          fi
+          node scripts/bump-version.mjs "${ARGS[@]}"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release tag does not already exist
+        shell: bash
+        run: |
+          TAG="${{ steps.bump.outputs.tag }}"
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::Tag $TAG already exists on repository."
+            exit 1
+          fi
+
+      - name: Commit version bump and push tag to main
+        id: commit
+        shell: bash
+        run: |
+          TAG="${{ steps.bump.outputs.tag }}"
+          VERSION="${{ steps.bump.outputs.version }}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): $TAG [skip ci]"
+            git push origin HEAD:main
+          else
+            echo "Manifest files already at $VERSION; tagging current HEAD."
+          fi
+
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "refs/tags/$TAG"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Best-effort fast-forward sync of develop
+        shell: bash
+        run: |
+          if git ls-remote --exit-code --heads origin develop >/dev/null 2>&1; then
+            git fetch origin develop
+            if git merge-base --is-ancestor origin/develop HEAD; then
+              git push origin HEAD:develop || echo "::warning::Could not fast-forward develop (branch protection or divergence)."
+            else
+              echo "::warning::develop has diverged from main; skipping automatic back-sync."
+            fi
+          else
+            echo "No remote develop branch found; skipping back-sync."
+          fi
+
+  build-windows:
+    name: Build Windows Installer (.msi) & Portable (.zip)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Configure Windows Authenticode signing
+        if: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 != '' }}
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'dockyard-sign.pfx'
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
+          "DOCKYARD_SIGN_PFX=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if ($env:WINDOWS_SIGN_PASSWORD) {
+            "DOCKYARD_SIGN_PASSWORD=$env:WINDOWS_SIGN_PASSWORD" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck & Vitest
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Windows Installer (.msi)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          $signArgs = @{}
+          if ('${{ inputs.require_signature }}' -eq 'true') { $signArgs['RequireSignature'] = $true }
+          ./scripts/prepare-sidecar.ps1 -Profile release @signArgs
+
+          $buildArgs = @('tauri', 'build', '--bundles', 'msi')
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            $buildArgs += @('--config', 'src-tauri/tauri.updater.conf.json')
+            if ($env:TAURI_SIGNING_PUBLIC_KEY) {
+              $pubOverride = Join-Path $env:RUNNER_TEMP 'tauri.pubkey.conf.json'
+              @{ plugins = @{ updater = @{ pubkey = $env:TAURI_SIGNING_PUBLIC_KEY } } } |
+                ConvertTo-Json -Depth 4 |
+                Set-Content -Path $pubOverride -Encoding UTF8
+              $buildArgs += @('--config', $pubOverride)
+            }
+          }
+          npx @buildArgs
+          if ($LASTEXITCODE -ne 0) { throw "Tauri MSI build failed" }
+
+      - name: Build Windows Portable (.zip)
+        shell: pwsh
+        run: |
+          $signArgs = @{}
+          if ('${{ inputs.require_signature }}' -eq 'true') { $signArgs['RequireSignature'] = $true }
+          ./scripts/package-portable.ps1 @signArgs
+
+      - name: Collect release artifacts & SHA-256 checksums
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $PWD 'release-artifacts'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+          Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' | Copy-Item -Destination $outDir
+          Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi.sig' -ErrorAction SilentlyContinue | Copy-Item -Destination $outDir
+          Get-ChildItem -Path 'dist\Dockyard-Portable-*-x64.zip' | Copy-Item -Destination $outDir
+
+          Push-Location $outDir
+          try {
+            $hashes = Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+              $h = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$h  $($_.Name)"
+            }
+            $hashes | Set-Content -Path 'SHA256SUMS-windows-x64.txt' -Encoding UTF8
+          } finally {
+            Pop-Location
+          }
+
+          Get-ChildItem -Path $outDir
+
+      - name: Cleanup signing certificate
+        if: always()
+        shell: pwsh
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'dockyard-sign.pfx'
+          if (Test-Path $pfxPath) { Remove-Item -Path $pfxPath -Force }
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dockyard-windows-x64
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  build-linux-amd64:
+    name: Build Linux Debian Package (.deb amd64)
+    needs: prepare-release
+    if: needs.prepare-release.outputs.should_release == 'true'
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.sha }}
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            build-essential \
+            pkg-config
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Cargo workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck & Vitest
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Linux .deb package
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node scripts/prepare-sidecar.mjs --profile release
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --bundles deb --config src-tauri/tauri.updater.conf.json
+          else
+            npx tauri build --bundles deb
+          fi
+
+      - name: Collect release artifacts & SHA-256 checksums
+        run: |
+          mkdir -p release-artifacts-linux
+          cp src-tauri/target/release/bundle/deb/*.deb release-artifacts-linux/
+          cp src-tauri/target/release/bundle/deb/*.deb.sig release-artifacts-linux/ 2>/dev/null || true
+          (
+            cd release-artifacts-linux
+            sha256sum * > SHA256SUMS-linux-amd64.txt
+          )
+          ls -la release-artifacts-linux
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dockyard-linux-amd64
+          path: release-artifacts-linux/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Generate Updater Manifest & Publish GitHub Release
+    needs: [prepare-release, build-windows, build-linux-amd64]
+    if: needs.prepare-release.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout release commit for notes
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-staging
+          merge-multiple: true
+
+      - name: Generate updater manifest (latest.json)
+        shell: bash
+        run: |
+          PREV_TAG="${{ needs.prepare-release.outputs.previous_tag }}"
+          TAG="${{ needs.prepare-release.outputs.tag }}"
+          VERSION="${{ needs.prepare-release.outputs.version }}"
+
+          if [ -n "$PREV_TAG" ]; then
+            git log "${PREV_TAG}..${TAG}^" --no-merges --pretty=format:"- %s" > release-notes.txt || true
+          else
+            echo "Initial release ${TAG}" > release-notes.txt
+          fi
+
+          node scripts/generate-updater-manifest.mjs \
+            --version "$VERSION" \
+            --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --artifacts-dir release-staging \
+            --output release-staging/latest.json \
+            --notes-file release-notes.txt
+
+          ls -la release-staging
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare-release.outputs.tag }}
+          name: Dockyard ${{ needs.prepare-release.outputs.tag }}
+          files: release-staging/*
+          generate_release_notes: true

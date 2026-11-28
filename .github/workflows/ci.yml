@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-windows:
+    name: Typecheck, Tests & Rust Workspace
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run frontend/shared Vitest suite
+        run: npm test
+
+      - name: Build frontend bundle
+        run: npm run build:web
+
+      - name: Prepare debug MCP stdio sidecar
+        shell: pwsh
+        run: ./scripts/prepare-sidecar.ps1 -Profile debug
+
+      - name: Run Rust workspace tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
+
+      - name: Check all Rust targets
+        run: cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets
+
+  check-linux:
+    name: Linux Build & Rust Workspace (Ubuntu 22.04)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            build-essential \
+            pkg-config
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache Cargo workspace
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run frontend/shared Vitest suite
+        run: npm test
+
+      - name: Build frontend bundle
+        run: npm run build:web
+
+      - name: Prepare debug MCP stdio sidecar
+        run: node scripts/prepare-sidecar.mjs --profile debug
+
+      - name: Run Rust workspace tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
+
+      - name: Check all Rust targets
+        run: cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets

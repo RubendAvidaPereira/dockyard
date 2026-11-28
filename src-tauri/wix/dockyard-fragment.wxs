@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- Clean up HKCU\...\Run\Dockyard startup entry on uninstall while preserving %APPDATA%\dockyard -->
+    <DirectoryRef Id="TARGETDIR">
+      <Component Id="DockyardStartupCleanup" Guid="B8C419E2-5D9C-4E7A-A1D2-7E5C930A1F40">
+        <RemoveRegistryValue
+          Id="RemoveDockyardRunKey"
+          Root="HKCU"
+          Key="Software\Microsoft\Windows\CurrentVersion\Run"
+          Name="Dockyard" />
+        <RegistryValue
+          Root="HKCU"
+          Key="Software\Dockyard"
+          Name="Installed"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

@@ -1,0 +1,476 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { getVersion } from '@tauri-apps/api/app'
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  Box,
+  Copy,
+  HardDrive,
+  Lock,
+  Power,
+  Settings,
+  Unlock
+} from 'lucide-react'
+import { useAppStore } from '@/app/store/appStore'
+import { Badge, Button } from '@/components/ui'
+import {
+  queryKeys,
+  useContainers,
+  useDiskUsage,
+  useEngineStatus,
+  useMcpStatus,
+  useSettings,
+  useSystemInfo
+} from '@/hooks/useDockerQueries'
+import { formatBytes, formatRelativeTime } from '@/utils/format'
+import {
+  buildMcpConfigSnippet,
+  buildMcpEndpointUrl,
+  formatDockerEventSummary,
+  summarizeContainerHealth
+} from '@/utils/mcpConfig'
+
+type FooterPopover = 'mcp' | 'events' | null
+
+export const StatusFooter: React.FC = () => {
+  const queryClient = useQueryClient()
+  const {
+    recentEvents,
+    setActiveNav,
+    openSettingsSection,
+    openContainerDetail,
+    addToast
+  } = useAppStore()
+
+  const { data: engineStatus, refetch: refetchEngine } = useEngineStatus()
+  const connected = engineStatus?.connected ?? false
+
+  const { data: systemInfo } = useSystemInfo(connected)
+  const { data: diskUsage } = useDiskUsage(connected)
+  const { data: containers = [] } = useContainers(connected)
+  const { data: mcpStatus } = useMcpStatus()
+  const { data: settings } = useSettings()
+
+  const [openPopover, setOpenPopover] = useState<FooterPopover>(null)
+  const [togglingMcp, setTogglingMcp] = useState(false)
+  const [appVersion, setAppVersion] = useState('dev')
+  const [, setTick] = useState(0)
+
+  const footerRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    let active = true
+    void (async () => {
+      try {
+        const version = await getVersion()
+        if (active && version) {
+          setAppVersion(version)
+        }
+      } catch {
+        // Running outside Tauri webview (e.g., Vite browser preview)
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (recentEvents.length === 0) return
+    const timer = setInterval(() => setTick((t) => t + 1), 15000)
+    return () => clearInterval(timer)
+  }, [recentEvents.length])
+
+  useEffect(() => {
+    if (!openPopover) return
+
+    const onMouseDown = (e: MouseEvent): void => {
+      if (footerRef.current && !footerRef.current.contains(e.target as Node)) {
+        setOpenPopover(null)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setOpenPopover(null)
+      }
+    }
+
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openPopover])
+
+  const mcpPort = mcpStatus?.port ?? settings?.mcp?.port ?? 47832
+  const mcpUrl = mcpStatus?.url ?? buildMcpEndpointUrl(mcpPort)
+  const mcpRunning = mcpStatus?.running ?? false
+  const mcpError = mcpStatus?.error
+  const mcpEnabled = mcpStatus?.enabled ?? settings?.mcp?.enabled ?? false
+
+  const handleToggleMcp = async (): Promise<void> => {
+    setTogglingMcp(true)
+    const nextEnabled = !mcpEnabled
+    try {
+      await window.harbor.updateSettings({
+        mcp: {
+          enabled: nextEnabled,
+          port: settings?.mcp?.port ?? mcpPort,
+          authToken: settings?.mcp?.authToken
+        }
+      })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus })
+      ])
+      const nextStatus = await window.harbor.getMcpStatus()
+      if (nextStatus.error) {
+        addToast({
+          title: 'MCP Server Error',
+          description: nextStatus.error,
+          variant: 'danger'
+        })
+      } else {
+        addToast({
+          title: nextStatus.running ? 'MCP server started' : 'MCP server stopped',
+          description: nextStatus.running ? nextStatus.url : undefined,
+          variant: nextStatus.running ? 'success' : 'info'
+        })
+      }
+    } catch (err) {
+      addToast({
+        title: 'Failed to update MCP server',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'danger'
+      })
+    } finally {
+      setTogglingMcp(false)
+    }
+  }
+
+  const handleCopyMcpUrl = async (): Promise<void> => {
+    await navigator.clipboard.writeText(mcpUrl)
+    addToast({
+      title: 'MCP endpoint copied',
+      description: mcpUrl,
+      variant: 'success'
+    })
+  }
+
+  const handleCopyMcpConfig = async (): Promise<void> => {
+    const snippet = buildMcpConfigSnippet(mcpPort, settings?.mcp?.authToken)
+    await navigator.clipboard.writeText(snippet)
+    addToast({
+      title: 'MCP config copied',
+      description: `Copied HTTP MCP configuration for ${mcpUrl}`,
+      variant: 'success'
+    })
+  }
+
+  const health = summarizeContainerHealth(containers)
+  const latestEvent = recentEvents[0]
+
+  const engineTooltip = connected
+    ? [
+        `Endpoint: ${engineStatus?.endpoint ?? 'Unknown'}`,
+        systemInfo ? `OS: ${systemInfo.os} (${systemInfo.architecture})` : null,
+        systemInfo ? `Driver: ${systemInfo.driver}` : null
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : 'Click to retry Docker connection'
+
+  const diskTooltip = diskUsage
+    ? [
+        `Images: ${formatBytes(diskUsage.imagesSize)}`,
+        `Containers: ${formatBytes(diskUsage.containersSize)}`,
+        `Volumes: ${formatBytes(diskUsage.volumesSize)}`,
+        `Build Cache: ${formatBytes(diskUsage.buildCacheSize)}`
+      ].join('\n')
+    : undefined
+
+  return (
+    <footer
+      ref={footerRef}
+      className="h-7 shrink-0 bg-sidebar border-t border-border px-3 flex items-center justify-between gap-3 text-[11px] text-secondary select-none relative z-30"
+    >
+      {/* Left cluster: MCP Server + Docker Engine */}
+      <div className="flex items-center gap-1 min-w-0">
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenPopover((prev) => (prev === 'mcp' ? null : 'mcp'))}
+            aria-expanded={openPopover === 'mcp'}
+            aria-haspopup="dialog"
+            title={
+              mcpRunning
+                ? `MCP Server listening at ${mcpUrl}`
+                : mcpError
+                  ? `MCP Server error: ${mcpError}`
+                  : 'MCP Server stopped — click to manage'
+            }
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors ${
+              openPopover === 'mcp'
+                ? 'bg-elevated text-primary'
+                : 'hover:bg-elevated/80 hover:text-primary'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                mcpRunning ? 'bg-success' : mcpError ? 'bg-danger' : 'bg-muted'
+              }`}
+            />
+            <span className="font-medium text-primary">
+              {mcpRunning ? `MCP :${mcpPort}` : mcpError ? 'MCP Error' : 'MCP Off'}
+            </span>
+            {mcpRunning && mcpStatus?.authEnabled && (
+              <Lock className="w-3 h-3 text-accent shrink-0" />
+            )}
+          </button>
+
+          {openPopover === 'mcp' && (
+            <div
+              role="dialog"
+              aria-label="MCP Server details"
+              className="absolute left-0 bottom-full mb-1.5 w-72 rounded-xl bg-surface border border-border shadow-xl p-3 z-50 space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                  <Bot className="w-3.5 h-3.5 text-accent" />
+                  <span>MCP Server</span>
+                </div>
+                <Badge variant={mcpRunning ? 'success' : mcpError ? 'danger' : 'muted'}>
+                  {mcpRunning ? 'Listening' : mcpError ? 'Error' : 'Stopped'}
+                </Badge>
+              </div>
+
+              <div className="rounded-lg bg-base/60 border border-border px-2.5 py-2 space-y-1">
+                <div className="text-[11px] font-mono text-primary break-all">{mcpUrl}</div>
+                <div className="flex items-center gap-1 text-[10px] text-secondary">
+                  {mcpStatus?.authEnabled ? (
+                    <>
+                      <Lock className="w-3 h-3 text-accent" />
+                      <span>Bearer token auth enabled</span>
+                    </>
+                  ) : (
+                    <>
+                      <Unlock className="w-3 h-3 text-muted" />
+                      <span>No auth token configured</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {mcpError && (
+                <p className="text-[11px] text-danger font-mono bg-danger/10 border border-danger/30 rounded-lg px-2.5 py-1.5 break-words">
+                  {mcpError}
+                </p>
+              )}
+
+              <Button
+                size="sm"
+                variant={mcpEnabled ? 'secondary' : 'primary'}
+                className="w-full"
+                disabled={togglingMcp}
+                onClick={() => void handleToggleMcp()}
+              >
+                <Power className="w-3.5 h-3.5" />
+                {togglingMcp
+                  ? 'Applying...'
+                  : mcpEnabled
+                    ? 'Stop MCP Server'
+                    : 'Start MCP Server'}
+              </Button>
+
+              <div className="flex items-center gap-1.5 pt-1 border-t border-border">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="flex-1 px-2 text-[11px]"
+                  onClick={() => void handleCopyMcpUrl()}
+                >
+                  <Copy className="w-3 h-3" />
+                  Copy URL
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="flex-1 px-2 text-[11px]"
+                  onClick={() => void handleCopyMcpConfig()}
+                >
+                  <Copy className="w-3 h-3" />
+                  Config
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="px-2 text-[11px]"
+                  onClick={() => {
+                    setOpenPopover(null)
+                    openSettingsSection('mcp-settings')
+                  }}
+                >
+                  <Settings className="w-3 h-3" />
+                  Settings
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <span className="h-3.5 w-px bg-border mx-1 shrink-0" aria-hidden="true" />
+
+        {connected ? (
+          <button
+            type="button"
+            onClick={() => setActiveNav('dashboard')}
+            title={engineTooltip}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors truncate"
+          >
+            <span className="w-2 h-2 rounded-full bg-success shrink-0" />
+            <span className="truncate">
+              Docker {systemInfo?.serverVersion ?? 'Connected'}
+              {systemInfo && (
+                <span className="hidden md:inline text-muted">
+                  {' '}
+                  · {systemInfo.cpus} CPU · {formatBytes(systemInfo.memTotal)}
+                </span>
+              )}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void refetchEngine()}
+            title={engineTooltip}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-warning hover:bg-elevated/80 transition-colors"
+          >
+            <span className="w-2 h-2 rounded-full bg-danger shrink-0" />
+            <span>Engine Offline</span>
+          </button>
+        )}
+      </div>
+
+      {/* Right cluster: Container Health + Live Events + Disk Usage + Version */}
+      <div className="flex items-center gap-1 shrink-0">
+        {connected && (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveNav('containers')}
+              title="View containers"
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors"
+            >
+              <Box className="w-3 h-3 text-accent shrink-0" />
+              <span>
+                {health.running}/{health.total} running
+              </span>
+              {health.attentionCount > 0 && (
+                <span
+                  className={`inline-flex items-center gap-1 font-medium ${
+                    health.unhealthy > 0 ? 'text-danger' : 'text-warning'
+                  }`}
+                >
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  {health.attentionCount}
+                </span>
+              )}
+            </button>
+
+            <div className="relative hidden lg:flex">
+              <button
+                type="button"
+                onClick={() => setOpenPopover((prev) => (prev === 'events' ? null : 'events'))}
+                aria-expanded={openPopover === 'events'}
+                aria-haspopup="dialog"
+                title="Recent Docker events"
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors max-w-[230px] ${
+                  openPopover === 'events'
+                    ? 'bg-elevated text-primary'
+                    : 'hover:bg-elevated/80 hover:text-primary'
+                }`}
+              >
+                <Activity className="w-3 h-3 text-accent shrink-0" />
+                {latestEvent ? (
+                  <span className="truncate">
+                    {formatDockerEventSummary(latestEvent)} · {formatRelativeTime(latestEvent.time)}
+                  </span>
+                ) : (
+                  <span className="text-muted">No recent events</span>
+                )}
+              </button>
+
+              {openPopover === 'events' && (
+                <div
+                  role="dialog"
+                  aria-label="Recent Docker events"
+                  className="absolute right-0 bottom-full mb-1.5 w-80 max-h-64 overflow-y-auto rounded-xl bg-surface border border-border shadow-xl py-1.5 z-50"
+                >
+                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-secondary border-b border-border">
+                    Recent Docker Events
+                  </div>
+                  {recentEvents.length === 0 ? (
+                    <div className="px-3 py-3 text-xs text-muted text-center">
+                      No Docker events captured yet
+                    </div>
+                  ) : (
+                    recentEvents.slice(0, 10).map((evt, idx) => {
+                      const clickable = evt.type === 'container' && Boolean(evt.id)
+                      return (
+                        <button
+                          key={`${evt.time}-${evt.type}-${evt.action}-${evt.id ?? idx}`}
+                          type="button"
+                          disabled={!clickable}
+                          onClick={() => {
+                            if (clickable && evt.id) {
+                              setOpenPopover(null)
+                              openContainerDetail(evt.id, 'logs')
+                            }
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px] ${
+                            clickable
+                              ? 'hover:bg-elevated text-primary cursor-pointer'
+                              : 'text-secondary cursor-default'
+                          }`}
+                        >
+                          <span className="truncate font-mono">{formatDockerEventSummary(evt)}</span>
+                          <span className="text-[10px] text-muted shrink-0">
+                            {formatRelativeTime(evt.time)}
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {diskUsage && (
+              <button
+                type="button"
+                onClick={() => setActiveNav('images')}
+                title={diskTooltip}
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors"
+              >
+                <HardDrive className="w-3 h-3 text-secondary shrink-0" />
+                <span>{formatBytes(diskUsage.totalSize)}</span>
+              </button>
+            )}
+          </>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setActiveNav('settings')}
+          title={`Dockyard v${appVersion} — Open Settings`}
+          className="font-mono text-[10px] text-muted hover:text-primary px-1.5 py-0.5 rounded-md hover:bg-elevated/80 transition-colors"
+        >
+          v{appVersion}
+        </button>
+      </div>
+    </footer>
+  )
+}

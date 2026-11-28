@@ -1,0 +1,51 @@
+{
+  "name": "dockyard",
+  "version": "1.0.0",
+  "description": "A calm, modern Tauri + Rust Docker Desktop alternative for Windows, WSL2, and Linux",
+  "author": "Dockyard",
+  "license": "MIT",
+  "scripts": {
+    "dev:web": "vite",
+    "build:web": "vite build",
+    "prepare:sidecar": "node scripts/prepare-sidecar.mjs --profile release",
+    "prepare:sidecar:debug": "node scripts/prepare-sidecar.mjs --profile debug",
+    "dev": "npm run prepare:sidecar:debug && tauri dev",
+    "build": "npm run prepare:sidecar && tauri build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --root .",
+    "test:rust": "npm run build:web && npm run prepare:sidecar:debug && cargo test --manifest-path src-tauri/Cargo.toml --workspace",
+    "generate:icon": "python scripts/generate-icon.py",
+    "package:win:msi": "npm run prepare:sidecar && tauri build --bundles msi",
+    "package:win:portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-portable.ps1",
+    "package:win": "npm run package:win:msi && npm run package:win:portable",
+    "package:linux:deb": "npm run prepare:sidecar && tauri build --bundles deb",
+    "package:linux": "npm run package:linux:deb",
+    "version:bump": "node scripts/bump-version.mjs"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.66.0",
+    "@tauri-apps/api": "^2.5.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "ansi-to-html": "^0.7.2",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "recharts": "^2.15.1",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0",
+    "@types/node": "^22.13.4",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.5.1",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.6"
+  }
+}

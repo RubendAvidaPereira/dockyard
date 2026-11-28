@@ -1,0 +1,17 @@
+[package]
+name = "dockyard-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dockyard-domain = { path = "../dockyard-domain" }
+dockyard-core = { path = "../dockyard-core" }
+axum = "0.8"
+rmcp = { version = "3.12", features = ["server", "macros", "schemars", "transport-io", "transport-streamable-http-server"] }
+schemars = "1"
+subtle = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io"] }

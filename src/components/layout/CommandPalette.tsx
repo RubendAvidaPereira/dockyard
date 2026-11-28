@@ -1,0 +1,259 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import {
+  Blocks,
+  Box,
+  ExternalLink,
+  FolderTree,
+  HardDrive,
+  Layers,
+  LayoutDashboard,
+  Network,
+  ScrollText,
+  Search,
+  Settings,
+  Terminal
+} from 'lucide-react'
+import { useAppStore } from '@/app/store/appStore'
+import { useContainers, useEngineStatus, useVolumes } from '@/hooks/useDockerQueries'
+
+interface PaletteAction {
+  id: string
+  label: string
+  subtitle?: string
+  icon: React.ReactNode
+  onSelect: () => void
+}
+
+export const CommandPalette: React.FC = () => {
+  const {
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    setActiveNav,
+    openLogs,
+    openContainerDetail,
+    openContainerFiles,
+    openVolumeDetail,
+    addToast
+  } = useAppStore()
+  const { data: engineStatus } = useEngineStatus()
+  const { data: containers = [] } = useContainers(engineStatus?.connected ?? false)
+  const { data: volumes = [] } = useVolumes(engineStatus?.connected ?? false)
+  const [query, setQuery] = useState('')
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCommandPaletteOpen(!commandPaletteOpen)
+      } else if (e.key === 'Escape' && commandPaletteOpen) {
+        setCommandPaletteOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [commandPaletteOpen, setCommandPaletteOpen])
+
+  useEffect(() => {
+    if (commandPaletteOpen) setQuery('')
+  }, [commandPaletteOpen])
+
+  const actions = useMemo<PaletteAction[]>(() => {
+    const navItems: PaletteAction[] = [
+      {
+        id: 'nav-dashboard',
+        label: 'Go to Dashboard',
+        icon: <LayoutDashboard className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('dashboard')
+      },
+      {
+        id: 'nav-containers',
+        label: 'Go to Containers',
+        icon: <Box className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('containers')
+      },
+      {
+        id: 'nav-stacks',
+        label: 'Go to Stacks',
+        icon: <Blocks className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('stacks')
+      },
+      {
+        id: 'nav-logs',
+        label: 'Go to Logs',
+        subtitle: 'Live multi-container log viewer',
+        icon: <ScrollText className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('logs')
+      },
+      {
+        id: 'nav-logs-search',
+        label: 'Search All Container Logs',
+        subtitle: 'Deep search across running and stopped containers',
+        icon: <Search className="w-4 h-4 text-accent" />,
+        onSelect: () => openLogs({ mode: 'search' })
+      },
+      {
+        id: 'nav-images',
+        label: 'Go to Images',
+        icon: <Layers className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('images')
+      },
+      {
+        id: 'nav-volumes',
+        label: 'Go to Volumes',
+        icon: <HardDrive className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('volumes')
+      },
+      {
+        id: 'nav-networks',
+        label: 'Go to Networks',
+        icon: <Network className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('networks')
+      },
+      {
+        id: 'nav-settings',
+        label: 'Go to Settings',
+        icon: <Settings className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('settings')
+      }
+    ]
+
+    const containerItems: PaletteAction[] = containers.flatMap((c) => [
+      {
+        id: `c-logs-${c.id}`,
+        label: `${c.name} — View Logs`,
+        subtitle: `${c.image} · ${c.state}`,
+        icon: <Box className="w-4 h-4 text-success" />,
+        onSelect: () => openContainerDetail(c.id, 'logs')
+      },
+      {
+        id: `c-files-${c.id}`,
+        label: `${c.name} — Browse Files`,
+        subtitle: c.image,
+        icon: <FolderTree className="w-4 h-4 text-accent" />,
+        onSelect: () => openContainerFiles(c.id, '/')
+      },
+      ...(c.state === 'running'
+        ? [
+            {
+              id: `c-term-${c.id}`,
+              label: `${c.name} — Open Terminal`,
+              subtitle: c.image,
+              icon: <Terminal className="w-4 h-4 text-accent" />,
+              onSelect: () => openContainerDetail(c.id, 'terminal')
+            },
+            {
+              id: `c-ext-${c.id}`,
+              label: `${c.name} — External Terminal`,
+              subtitle: c.image,
+              icon: <ExternalLink className="w-4 h-4 text-secondary" />,
+              onSelect: () => {
+                void window.harbor
+                  .openExternalTerminal({ target: 'container', idOrName: c.name })
+                  .catch((err) =>
+                    addToast({
+                      title: 'Failed to open terminal',
+                      description: err instanceof Error ? err.message : String(err),
+                      variant: 'danger'
+                    })
+                  )
+              }
+            }
+          ]
+        : [])
+    ])
+
+    const volumeItems: PaletteAction[] = volumes.flatMap((v) => [
+      {
+        id: `v-data-${v.name}`,
+        label: `${v.name} — Browse Volume Data`,
+        subtitle: `${v.driver} · ${v.inUse ? 'In Use' : 'Unused'}`,
+        icon: <HardDrive className="w-4 h-4 text-accent" />,
+        onSelect: () => openVolumeDetail(v.name, 'data')
+      },
+      {
+        id: `v-term-${v.name}`,
+        label: `${v.name} — Open Volume Terminal`,
+        subtitle: v.driver,
+        icon: <Terminal className="w-4 h-4 text-accent" />,
+        onSelect: () => openVolumeDetail(v.name, 'terminal')
+      }
+    ])
+
+    const all = [...containerItems, ...volumeItems, ...navItems]
+    const q = query.trim().toLowerCase()
+    if (!q) return all.slice(0, 16)
+    return all
+      .filter(
+        (a) =>
+          a.label.toLowerCase().includes(q) || (a.subtitle?.toLowerCase().includes(q) ?? false)
+      )
+      .slice(0, 16)
+  }, [
+    containers,
+    volumes,
+    query,
+    setActiveNav,
+    openLogs,
+    openContainerDetail,
+    openContainerFiles,
+    openVolumeDetail,
+    addToast
+  ])
+
+  if (!commandPaletteOpen) return null
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/45 backdrop-blur-sm px-4"
+      onClick={() => setCommandPaletteOpen(false)}
+    >
+      <div
+        className="w-full max-w-lg rounded-xl bg-surface border border-border shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2.5 px-4 py-3 border-b border-border">
+          <Search className="w-4 h-4 text-secondary" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Jump to view, container, volume, files, or terminal..."
+            className="w-full bg-transparent text-sm text-primary placeholder:text-secondary focus:outline-none"
+          />
+          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-border text-secondary">
+            ESC
+          </kbd>
+        </div>
+
+        <div className="max-h-80 overflow-y-auto py-1.5">
+          {actions.length === 0 ? (
+            <div className="px-4 py-6 text-center text-xs text-secondary">
+              No matching commands, containers, or volumes.
+            </div>
+          ) : (
+            actions.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => {
+                  item.onSelect()
+                  setCommandPaletteOpen(false)
+                }}
+                className="w-full flex items-center justify-between px-4 py-2.5 text-left hover:bg-elevated transition-colors"
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  {item.icon}
+                  <span className="text-sm text-primary truncate">{item.label}</span>
+                </span>
+                {item.subtitle && (
+                  <span className="text-xs text-secondary font-mono truncate ml-3 max-w-[180px]">
+                    {item.subtitle}
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

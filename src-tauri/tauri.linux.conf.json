@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "targets": ["deb"],
+    "category": "DeveloperTool",
+    "shortDescription": "Fast, native Docker Engine UI and MCP server",
+    "longDescription": "Dockyard is a lightweight, native Tauri + Rust desktop manager for Docker Engine with container, image, volume, network, Compose stack management, and an embedded 78-tool MCP server.",
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "priority": "optional",
+        "desktopTemplate": "linux/dockyard.desktop",
+        "recommends": [
+          "docker.io | docker-ce",
+          "docker-compose-plugin | docker-compose-v2",
+          "polkitd | policykit-1",
+          "libayatana-appindicator3-1 | libappindicator3-1"
+        ]
+      }
+    }
+  }
+}

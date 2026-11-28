@@ -1,0 +1,163 @@
+import React, { useEffect } from 'react'
+import { QueryClientProvider } from '@tanstack/react-query'
+import { listen } from '@tauri-apps/api/event'
+import { queryClient } from './queryClient'
+import { useAppStore, type NavSection } from './store/appStore'
+import { TAURI_EVENTS } from '@/infrastructure/tauri/events'
+import {
+  queryKeys,
+  useDockerEventsSubscription,
+  useEngineStatus,
+  useSettings
+} from '@/hooks/useDockerQueries'
+import { Titlebar } from '@/components/layout/Titlebar'
+import { Sidebar } from '@/components/layout/Sidebar'
+import { CommandPalette } from '@/components/layout/CommandPalette'
+import { StatusFooter } from '@/components/layout/StatusFooter'
+import { ToastContainer } from '@/components/layout/ToastContainer'
+import { GlobalTooltip } from '@/components/layout/GlobalTooltip'
+import { UpdateModal } from '@/components/layout/UpdateModal'
+import { OfflineState } from '@/components/layout/OfflineState'
+import { useAutoUpdateCheck } from '@/hooks/useAppUpdater'
+import { Dashboard } from '@/features/dashboard/DashboardPage'
+import { Containers } from '@/features/containers/ContainersPage'
+import { ContainerDetail } from '@/features/containers/detail'
+import { Stacks } from '@/features/stacks/StacksPage'
+import { Logs } from '@/features/logs'
+import { Images } from '@/features/images/ImagesPage'
+import { Volumes } from '@/features/volumes/VolumesPage'
+import { VolumeDetail } from '@/features/volumes/detail'
+import { Networks } from '@/features/networks/NetworksPage'
+import { Settings } from '@/features/settings/SettingsPage'
+
+const HarborShell: React.FC = () => {
+  const {
+    activeNav,
+    selectedContainerId,
+    selectedVolumeName,
+    theme,
+    setTheme,
+    setResolvedTheme
+  } = useAppStore()
+  const { data: settings } = useSettings()
+  const { data: engineStatus, refetch: refetchEngine } = useEngineStatus()
+
+  useDockerEventsSubscription()
+  useAutoUpdateCheck(settings?.autoCheckUpdates ?? true)
+
+  useEffect(() => {
+    let disposed = false
+    const unlisteners: Array<() => void> = []
+
+    const register = async (): Promise<void> => {
+      try {
+        const unlistenNav = await listen<NavSection>(TAURI_EVENTS.WINDOW_NAVIGATE, (event) => {
+          if (!disposed && event.payload) {
+            useAppStore.getState().setActiveNav(event.payload)
+          }
+        })
+        if (disposed) unlistenNav()
+        else unlisteners.push(unlistenNav)
+
+        const unlistenSettings = await listen(TAURI_EVENTS.SETTINGS_CHANGED, () => {
+          if (!disposed) {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.settings })
+            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus })
+          }
+        })
+        if (disposed) unlistenSettings()
+        else unlisteners.push(unlistenSettings)
+      } catch {
+        // Ignore when running outside Tauri webview
+      }
+    }
+
+    void register()
+    return () => {
+      disposed = true
+      for (const fn of unlisteners) fn()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (settings?.theme) {
+      setTheme(settings.theme)
+    }
+  }, [settings?.theme, setTheme])
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+
+    const applyTheme = (): void => {
+      const resolved: 'dark' | 'light' =
+        theme === 'system' ? (media.matches ? 'dark' : 'light') : theme
+      const root = document.documentElement
+      root.classList.remove('dark', 'light')
+      root.classList.add(resolved)
+      setResolvedTheme(resolved)
+      window.harbor.notifyThemeChanged(resolved)
+    }
+
+    applyTheme()
+    media.addEventListener('change', applyTheme)
+    return () => media.removeEventListener('change', applyTheme)
+  }, [theme, setResolvedTheme])
+
+  const connected = engineStatus?.connected ?? false
+
+  const renderContent = (): React.ReactNode => {
+    if (activeNav === 'settings') {
+      return <Settings />
+    }
+    if (!connected) {
+      return <OfflineState status={engineStatus} onRetry={() => refetchEngine()} />
+    }
+    if (activeNav === 'containers' && selectedContainerId) {
+      return <ContainerDetail containerId={selectedContainerId} />
+    }
+    if (activeNav === 'volumes' && selectedVolumeName) {
+      return <VolumeDetail volumeName={selectedVolumeName} />
+    }
+    switch (activeNav) {
+      case 'dashboard':
+        return <Dashboard />
+      case 'containers':
+        return <Containers />
+      case 'stacks':
+        return <Stacks />
+      case 'logs':
+        return <Logs />
+      case 'images':
+        return <Images />
+      case 'volumes':
+        return <Volumes />
+      case 'networks':
+        return <Networks />
+      default:
+        return <Dashboard />
+    }
+  }
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-base text-primary overflow-hidden">
+      <Titlebar />
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <Sidebar />
+        <main className="flex-1 min-w-0 overflow-y-auto bg-base">{renderContent()}</main>
+      </div>
+      <StatusFooter />
+      <CommandPalette />
+      <UpdateModal />
+      <ToastContainer />
+      <GlobalTooltip />
+    </div>
+  )
+}
+
+export const App: React.FC = () => (
+  <QueryClientProvider client={queryClient}>
+    <HarborShell />
+  </QueryClientProvider>
+)
+
+export default App

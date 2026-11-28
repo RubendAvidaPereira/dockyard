@@ -1,0 +1,180 @@
+use std::sync::atomic::Ordering;
+use tauri::{App, Emitter, Manager, Window, WindowEvent};
+use tokio::sync::broadcast;
+
+use dockyard_core::config::settings::{load_settings, save_settings};
+use dockyard_domain::{
+    AppSettingsPatch, ConnectionMode, DockerConnectionConfigPatch, StackOpStatusEvent,
+    StackOutputChunk,
+};
+
+use crate::events;
+use crate::platform::startup::apply_launch_at_startup;
+use crate::platform::tray::{init_tray, refresh_tray_menu};
+use crate::platform::window::{notify_close_to_tray_once, notify_tray, show_main_window};
+use crate::state::AppState;
+
+pub fn setup_app(
+    app: &mut App,
+    app_state: AppState,
+    mut stack_out_rx: broadcast::Receiver<StackOutputChunk>,
+    mut stack_status_rx: broadcast::Receiver<StackOpStatusEvent>,
+    has_autostart: bool,
+    has_minimized: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle().clone();
+    let settings = load_settings();
+
+    if settings.launch_at_startup {
+        apply_launch_at_startup(true, settings.start_minimized);
+    }
+
+    let tray_ok = match init_tray(&handle, app_state.clone()) {
+        Ok(()) => true,
+        Err(err) => {
+            #[cfg(target_os = "linux")]
+            {
+                eprintln!("[Dockyard] Warning: system tray unavailable ({err}); continuing without tray icon.");
+                false
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                return Err(Box::new(err));
+            }
+        }
+    };
+
+    let start_minimized = tray_ok && (has_minimized || (has_autostart && settings.start_minimized));
+    if start_minimized {
+        notify_tray(
+            &handle,
+            "Dockyard started in background",
+            "Running in the system tray. Right-click the tray icon for quick actions.",
+        );
+    } else {
+        show_main_window(&handle);
+    }
+
+    // Forward Docker events
+    let mut evt_rx = app_state.docker.subscribe_events();
+    let app_evt = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(evt) = evt_rx.recv().await {
+            let _ = app_evt.emit(events::ENGINE_EVENT, evt);
+        }
+    });
+
+    // Forward Engine status changes, auto-launch stacks & update tray
+    let mut status_rx = app_state.docker.subscribe_status();
+    let app_st = handle.clone();
+    let state_st = app_state.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut was_connected = false;
+        while let Ok(st) = status_rx.recv().await {
+            let _ = app_st.emit(events::ENGINE_STATUS_CHANGED, st.clone());
+            if st.connected {
+                if st.mode == ConnectionMode::Auto {
+                    if let Some(ref distro) = st.wsl_distro {
+                        let current = load_settings();
+                        if current.connection.mode == ConnectionMode::Auto
+                            && current.connection.wsl_distro.as_deref() != Some(distro.as_str())
+                        {
+                            let _ = save_settings(AppSettingsPatch {
+                                connection: Some(DockerConnectionConfigPatch {
+                                    mode: None,
+                                    wsl_distro: Some(distro.clone()),
+                                    custom_host: None,
+                                }),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                }
+                if !was_connected {
+                    notify_tray(&app_st, "Docker Engine Connected", &st.target_label);
+                }
+                was_connected = true;
+                let launched = state_st.stacks.auto_launch_stacks(&state_st.docker).await;
+                if launched > 0 {
+                    notify_tray(
+                        &app_st,
+                        "Auto-Launch Stacks",
+                        &format!("Started {launched} stack(s) on {}", st.target_label),
+                    );
+                }
+            } else {
+                if was_connected {
+                    state_st.cleanup_active_sessions().await;
+                    if !st.connecting.unwrap_or(false) {
+                        notify_tray(
+                            &app_st,
+                            "Docker Engine Disconnected",
+                            st.error.as_deref().unwrap_or("Attempting to reconnect..."),
+                        );
+                    }
+                }
+                was_connected = false;
+                state_st.stacks.reset_auto_launch_tracking().await;
+            }
+            refresh_tray_menu(&app_st, &state_st).await;
+        }
+    });
+
+    // Forward Stack output & status events
+    let app_sout = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(chunk) = stack_out_rx.recv().await {
+            let _ = app_sout.emit(events::STACKS_OUTPUT, chunk);
+        }
+    });
+    let app_sstat = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(evt) = stack_status_rx.recv().await {
+            let _ = app_sstat.emit(events::STACKS_OP_STATUS, evt);
+        }
+    });
+
+    // Connect Docker Engine & start MCP HTTP server in background
+    let state_boot = app_state;
+    let app_boot = handle;
+    tauri::async_runtime::spawn(async move {
+        let (_, mcp_res) = tokio::join!(
+            state_boot.docker.connect(settings.connection),
+            state_boot.mcp.apply_settings(settings.mcp)
+        );
+        if let Some(err) = mcp_res.error {
+            notify_tray(&app_boot, "MCP Server Error", &err);
+        }
+        refresh_tray_menu(&app_boot, &state_boot).await;
+    });
+
+    Ok(())
+}
+
+pub fn handle_window_event(window: &Window, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { api, .. } = event {
+        let state = window.state::<AppState>();
+        if state.is_quitting.load(Ordering::SeqCst) {
+            return;
+        }
+        let settings = load_settings();
+        if settings.minimize_to_tray_on_close.unwrap_or(true) {
+            api.prevent_close();
+            let _ = window.hide();
+            notify_close_to_tray_once(window.app_handle());
+            let app_c = window.app_handle().clone();
+            let st_c = state.inner().clone();
+            tauri::async_runtime::spawn(async move {
+                refresh_tray_menu(&app_c, &st_c).await;
+            });
+        } else {
+            state.is_quitting.store(true, Ordering::SeqCst);
+            let st_c = state.inner().clone();
+            let app_c = window.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                st_c.shutdown().await;
+                app_c.exit(0);
+            });
+        }
+    }
+}

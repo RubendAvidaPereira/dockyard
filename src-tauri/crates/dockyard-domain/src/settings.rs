@@ -1,0 +1,129 @@
+use serde::{Deserialize, Serialize};
+
+use crate::engine::{DockerConnectionConfig, DockerConnectionConfigPatch};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSettings {
+    pub enabled: bool,
+    pub port: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_token: Option<String>,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: 47832,
+            auth_token: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSettingsPatch {
+    pub enabled: Option<bool>,
+    pub port: Option<u16>,
+    pub auth_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerStatus {
+    pub running: bool,
+    pub enabled: bool,
+    pub port: u16,
+    pub url: String,
+    pub auth_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub connection: DockerConnectionConfig,
+    pub theme: ThemeMode,
+    pub log_buffer_limit: u32,
+    pub mcp: McpSettings,
+    pub launch_at_startup: bool,
+    pub start_minimized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimize_to_tray_on_close: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tray_notifications: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume_helper_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_check_updates: Option<bool>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            connection: DockerConnectionConfig::default(),
+            theme: ThemeMode::Dark,
+            log_buffer_limit: 2000,
+            mcp: McpSettings::default(),
+            launch_at_startup: false,
+            start_minimized: false,
+            minimize_to_tray_on_close: Some(true),
+            tray_notifications: Some(true),
+            volume_helper_image: Some("auto".to_string()),
+            auto_check_updates: Some(true),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsPatch {
+    pub connection: Option<DockerConnectionConfigPatch>,
+    pub theme: Option<ThemeMode>,
+    pub log_buffer_limit: Option<u32>,
+    pub mcp: Option<McpSettingsPatch>,
+    pub launch_at_startup: Option<bool>,
+    pub start_minimized: Option<bool>,
+    pub minimize_to_tray_on_close: Option<bool>,
+    pub tray_notifications: Option<bool>,
+    pub volume_helper_image: Option<String>,
+    pub auto_check_updates: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExternalTerminalRequest {
+    pub target: String,
+    pub id_or_name: String,
+    pub workdir: Option<String>,
+    pub shell: Option<String>,
+    pub user: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliCommandInfo {
+    pub command: String,
+    pub target_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformInfo {
+    pub os: String,
+    pub arch: String,
+    pub supports_wsl: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_server: Option<String>,
+}
