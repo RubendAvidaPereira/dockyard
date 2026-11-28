@@ -78,12 +78,18 @@ pub fn connect_docker_endpoint(host: &str) -> Result<Docker, String> {
         return Err("Custom Docker host is empty.".to_string());
     }
     if let Some(pipe) = trimmed.strip_prefix("npipe://") {
+        #[cfg(windows)]
         return Docker::connect_with_named_pipe(pipe, 120, API_DEFAULT_VERSION)
             .map_err(|e| format!("Failed to connect to named pipe {pipe}: {e}"));
+        #[cfg(not(windows))]
+        return Err(format!("Windows named pipe {pipe} is not supported on this platform"));
     }
     if trimmed.starts_with("//./pipe/") || trimmed.starts_with(r"\\.\pipe\") {
+        #[cfg(windows)]
         return Docker::connect_with_named_pipe(trimmed, 120, API_DEFAULT_VERSION)
             .map_err(|e| format!("Failed to connect to named pipe {trimmed}: {e}"));
+        #[cfg(not(windows))]
+        return Err(format!("Windows named pipe {trimmed} is not supported on this platform"));
     }
     if let Some(sock) = trimmed.strip_prefix("unix://") {
         #[cfg(unix)]
@@ -343,6 +349,7 @@ impl DockerClientManager {
                     }
                 }
                 ConnectionMode::Wsl => {
+                    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
                     let mut target_distro = config.wsl_distro.clone();
                     #[cfg(target_os = "windows")]
                     if target_distro.is_none() {

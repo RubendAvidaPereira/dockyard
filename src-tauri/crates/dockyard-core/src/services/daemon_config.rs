@@ -4,7 +4,9 @@ use std::process::Stdio;
 use tokio::time::{Duration, sleep};
 
 use crate::infrastructure::docker_client::DockerClientManager;
-use crate::infrastructure::wsl::{hidden_command, list_wsl_distros, rank_wsl_candidates, wait_for_wsl_docker_ready};
+#[cfg(target_os = "windows")]
+use crate::infrastructure::wsl::{list_wsl_distros, rank_wsl_candidates};
+use crate::infrastructure::wsl::{hidden_command, wait_for_wsl_docker_ready};
 use crate::config::settings::load_settings;
 use dockyard_domain::{
     ConnectionMode, DaemonConfigInfo, DaemonConfigTargetKind, DockerConnectionConfig,

@@ -347,7 +347,7 @@ If neither environment variable is set, local builds skip signing with a warning
 
 #### GitHub Actions CI & Releases
 - **CI (`.github/workflows/ci.yml`):** Runs on `push` (`main`, `develop`), `pull_request`, and `workflow_dispatch` on both Windows and Ubuntu 22.04. Executes `npm run typecheck`, `npm test`, `npm run build:web`, debug sidecar staging, `cargo test --workspace`, and `cargo check --workspace --all-targets`.
-- **Automated Versioning & Release (`.github/workflows/release.yml`):** Runs automatically whenever commits are pushed or merged into `main` (and via `workflow_dispatch` with optional `bump` / `explicit_version` overrides).
+- **Automated Versioning & Release (`.github/workflows/release.yml`):** Runs automatically on `main` only after `CI` succeeds (never on `develop`), and via `workflow_dispatch` on `main` with optional `bump` / `explicit_version` overrides.
   1. Computes the next SemVer version from commits since the previous `v*.*.*` tag (`feat:` → `minor`, `BREAKING CHANGE:` / `!:` → `major`, `fix:` / other → `patch`; initial release tags `v1.0.0`).
   2. Synchronizes `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`, commits `chore(release): vX.Y.Z [skip ci]`, tags `vX.Y.Z`, and fast-forwards `develop` if possible.
   3. Compiles Windows (`.msi` + `.msi.sig` + Portable `.zip`) and Linux (`.deb` + `.deb.sig`), generates `latest.json` + SHA-256 checksums, and publishes one GitHub Release.
@@ -368,7 +368,10 @@ If neither environment variable is set, local builds skip signing with a warning
    ```
    - Paste the generated `.key.pub` public key string into `src-tauri/tauri.conf.json` under `plugins.updater.pubkey` (or set repository variable `TAURI_SIGNING_PUBLIC_KEY`).
    - Add the private key contents to GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if password-protected).
-   - Optional Authenticode signing secrets: `WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PASSWORD`.
+4. **Windows Authenticode signing (Free via SignPath Foundation):**
+   - Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) — see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+   - Once approved by SignPath Foundation, add secret `SIGNPATH_API_TOKEN` and repository variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, and `SIGNPATH_SIGNING_POLICY_SLUG` (defaults to `release-signing`).
+   - *(Alternative)* For local/PFX signing, set `WINDOWS_SIGN_PFX_BASE64` and `WINDOWS_SIGN_PASSWORD`.
 
 </details>
 

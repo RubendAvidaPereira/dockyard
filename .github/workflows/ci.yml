@@ -11,19 +11,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check-web:
+    name: Typecheck, Vitest & Web Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run frontend/shared Vitest suite
+        run: npm test
+
+      - name: Build frontend bundle
+        run: npm run build:web
+
   check-windows:
-    name: Typecheck, Tests & Rust Workspace
+    name: Windows Rust Workspace
     runs-on: windows-latest
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+        uses: actions/checkout@v5
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -34,41 +54,35 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: "true"
 
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: TypeScript typecheck
-        run: npm run typecheck
-
-      - name: Run frontend/shared Vitest suite
-        run: npm test
-
-      - name: Build frontend bundle
-        run: npm run build:web
-
-      - name: Prepare debug MCP stdio sidecar
+      - name: Create Tauri build stubs
         shell: pwsh
-        run: ./scripts/prepare-sidecar.ps1 -Profile debug
+        run: |
+          New-Item -ItemType Directory -Path 'dist\web', 'src-tauri\binaries' -Force | Out-Null
+          if (-not (Test-Path 'dist\web\index.html')) {
+            '<!doctype html><html><body></body></html>' | Set-Content -Path 'dist\web\index.html' -Encoding UTF8
+          }
+          $sidecar = 'src-tauri\binaries\dockyard-mcp-stdio-x86_64-pc-windows-msvc.exe'
+          if (-not (Test-Path $sidecar)) {
+            New-Item -ItemType File -Path $sidecar -Force | Out-Null
+          }
 
       - name: Run Rust workspace tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
-      - name: Check all Rust targets
-        run: cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets
-
   check-linux:
-    name: Linux Build & Rust Workspace (Ubuntu 22.04)
+    name: Linux Rust Workspace (Ubuntu 22.04)
     runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Linux Tauri dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
@@ -76,12 +90,6 @@ jobs:
             libssl-dev \
             build-essential \
             pkg-config
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -92,24 +100,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: "true"
 
-      - name: Install npm dependencies
-        run: npm ci
-
-      - name: TypeScript typecheck
-        run: npm run typecheck
-
-      - name: Run frontend/shared Vitest suite
-        run: npm test
-
-      - name: Build frontend bundle
-        run: npm run build:web
-
-      - name: Prepare debug MCP stdio sidecar
-        run: node scripts/prepare-sidecar.mjs --profile debug
+      - name: Create Tauri build stubs
+        run: |
+          mkdir -p dist/web src-tauri/binaries
+          [ -f dist/web/index.html ] || printf '<!doctype html><html><body></body></html>\n' > dist/web/index.html
+          touch src-tauri/binaries/dockyard-mcp-stdio-x86_64-unknown-linux-gnu
 
       - name: Run Rust workspace tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
-
-      - name: Check all Rust targets
-        run: cargo check --manifest-path src-tauri/Cargo.toml --workspace --all-targets

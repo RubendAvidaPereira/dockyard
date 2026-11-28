@@ -1,7 +1,10 @@
 name: Release (Windows & Linux)
 
 on:
-  push:
+  workflow_run:
+    workflows: ["CI"]
+    types:
+      - completed
     branches:
       - main
   workflow_dispatch:
@@ -37,7 +40,13 @@ concurrency:
 jobs:
   prepare-release:
     name: Compute Version, Tag & Sync Develop
-    if: github.event_name == 'workflow_dispatch' || !startsWith(github.event.head_commit.message, 'chore(release):')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):'))
     runs-on: ubuntu-latest
     outputs:
       should_release: ${{ steps.bump.outputs.should_release }}
@@ -48,14 +57,14 @@ jobs:
 
     steps:
       - name: Checkout main with full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: main
           fetch-depth: 0
           token: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -124,12 +133,12 @@ jobs:
 
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare-release.outputs.sha }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -143,14 +152,18 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: "true"
 
       - name: Configure Windows Authenticode signing
-        if: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 != '' }}
         shell: pwsh
         env:
           WINDOWS_SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
           WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
         run: |
+          if (-not $env:WINDOWS_SIGN_PFX_BASE64) {
+            Write-Host "No WINDOWS_SIGN_PFX_BASE64 secret configured; skipping Authenticode setup."
+            exit 0
+          }
           $pfxPath = Join-Path $env:RUNNER_TEMP 'dockyard-sign.pfx'
           [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_BASE64))
           "DOCKYARD_SIGN_PFX=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -198,15 +211,71 @@ jobs:
           if ('${{ inputs.require_signature }}' -eq 'true') { $signArgs['RequireSignature'] = $true }
           ./scripts/package-portable.ps1 @signArgs
 
+      - name: Stage unsigned Windows artifacts for SignPath
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
+        shell: pwsh
+        run: |
+          $stageDir = Join-Path $PWD 'unsigned-windows-artifacts'
+          if (Test-Path $stageDir) { Remove-Item -Path $stageDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+          Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' | Copy-Item -Destination $stageDir
+          Get-ChildItem -Path 'dist\Dockyard-Portable-*-x64.zip' | Copy-Item -Destination $stageDir
+          Get-ChildItem -Path $stageDir
+
+      - name: Upload unsigned Windows artifacts for SignPath
+        id: upload-unsigned-windows
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: dockyard-windows-x64-unsigned
+          path: unsigned-windows-artifacts/*
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Sign Windows artifacts with SignPath Foundation
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-windows-artifacts
+
       - name: Collect release artifacts & SHA-256 checksums
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $outDir = Join-Path $PWD 'release-artifacts'
           New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
-          Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' | Copy-Item -Destination $outDir
-          Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi.sig' -ErrorAction SilentlyContinue | Copy-Item -Destination $outDir
-          Get-ChildItem -Path 'dist\Dockyard-Portable-*-x64.zip' | Copy-Item -Destination $outDir
+          $signedDir = Join-Path $PWD 'signed-windows-artifacts'
+          if (Test-Path $signedDir) {
+            $wrapperZips = Get-ChildItem -Path $signedDir -Filter '*.zip' | Where-Object { $_.Name -notlike 'Dockyard-Portable-*.zip' }
+            foreach ($wz in $wrapperZips) {
+              $extractDir = Join-Path $signedDir 'extracted'
+              Expand-Archive -Path $wz.FullName -DestinationPath $extractDir -Force
+            }
+
+            Get-ChildItem -Path $signedDir -Recurse -Filter '*.msi' | Copy-Item -Destination $outDir -Force
+            Get-ChildItem -Path $signedDir -Recurse -Filter 'Dockyard-Portable-*-x64.zip' | Copy-Item -Destination $outDir -Force
+
+            if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+              Get-ChildItem -Path $outDir -Filter '*.msi' | ForEach-Object {
+                npx tauri signer sign --app-version "${{ needs.prepare-release.outputs.version }}" $_.FullName
+                if ($LASTEXITCODE -ne 0) { throw "Failed to sign updater manifest for $($_.Name)" }
+              }
+            }
+          } else {
+            Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi' | Copy-Item -Destination $outDir
+            Get-ChildItem -Path 'src-tauri\target\release\bundle\msi\*.msi.sig' -ErrorAction SilentlyContinue | Copy-Item -Destination $outDir
+            Get-ChildItem -Path 'dist\Dockyard-Portable-*-x64.zip' | Copy-Item -Destination $outDir
+          }
 
           Push-Location $outDir
           try {
@@ -229,7 +298,7 @@ jobs:
           if (Test-Path $pfxPath) { Remove-Item -Path $pfxPath -Force }
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: dockyard-windows-x64
           path: release-artifacts/*
@@ -243,7 +312,7 @@ jobs:
 
     steps:
       - name: Checkout release commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare-release.outputs.sha }}
 
@@ -260,7 +329,7 @@ jobs:
             pkg-config
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -274,6 +343,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: "true"
 
       - name: Install npm dependencies
         run: npm ci
@@ -287,13 +357,19 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
         run: |
           node scripts/prepare-sidecar.mjs --profile release
+          BUILD_ARGS=(--bundles deb)
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            npx tauri build --bundles deb --config src-tauri/tauri.updater.conf.json
-          else
-            npx tauri build --bundles deb
+            BUILD_ARGS+=(--config src-tauri/tauri.updater.conf.json)
+            if [ -n "$TAURI_SIGNING_PUBLIC_KEY" ]; then
+              PUB_CONF="$RUNNER_TEMP/tauri.pubkey.conf.json"
+              node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({ plugins: { updater: { pubkey: process.env.TAURI_SIGNING_PUBLIC_KEY } } }))' "$PUB_CONF"
+              BUILD_ARGS+=(--config "$PUB_CONF")
+            fi
           fi
+          npx tauri build "${BUILD_ARGS[@]}"
 
       - name: Collect release artifacts & SHA-256 checksums
         run: |
@@ -307,7 +383,7 @@ jobs:
           ls -la release-artifacts-linux
 
       - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: dockyard-linux-amd64
           path: release-artifacts-linux/*
@@ -321,19 +397,19 @@ jobs:
 
     steps:
       - name: Checkout release commit for notes
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           ref: ${{ needs.prepare-release.outputs.sha }}
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
 
       - name: Download platform artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: release-staging
           merge-multiple: true
@@ -346,7 +422,7 @@ jobs:
           VERSION="${{ needs.prepare-release.outputs.version }}"
 
           if [ -n "$PREV_TAG" ]; then
-            git log "${PREV_TAG}..${TAG}^" --no-merges --pretty=format:"- %s" > release-notes.txt || true
+            git log "${PREV_TAG}..${TAG}" --no-merges --grep='^chore(release):' --invert-grep --pretty=format:"- %s" > release-notes.txt || true
           else
             echo "Initial release ${TAG}" > release-notes.txt
           fi
