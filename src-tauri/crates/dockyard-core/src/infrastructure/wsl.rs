@@ -195,9 +195,12 @@ async fn run_wsl_capture(args: &[&str], timeout_ms: u64) -> Result<Vec<u8>, Stri
 }
 
 async fn probe_wsl_docker_socket(name: &str) -> bool {
-    run_wsl_capture(&["-d", name, "--", "test", "-S", "/var/run/docker.sock"], 4000)
-        .await
-        .is_ok()
+    run_wsl_capture(
+        &["-d", name, "--exec", "test", "-S", "/var/run/docker.sock"],
+        4000,
+    )
+    .await
+    .is_ok()
 }
 
 pub async fn list_wsl_distros() -> Vec<WslDistroInfo> {
@@ -300,7 +303,7 @@ pub async fn wait_for_wsl_docker_ready(distro: &str, timeout_ms: u64) -> bool {
         let script = format!(
             "i=0; while [ $i -lt {max_attempts} ]; do if [ -S /var/run/docker.sock ]; then exit 0; fi; i=$((i+1)); sleep 0.5; done; exit 1"
         );
-        run_wsl_capture(&["-d", distro, "--", "sh", "-c", &script], timeout_ms + 3000)
+        run_wsl_capture(&["-d", distro, "--exec", "sh", "-c", &script], timeout_ms + 3000)
             .await
             .is_ok()
     }
@@ -418,7 +421,7 @@ pub struct WslDockerBridge {
 impl WslDockerBridge {
     async fn try_start_tcp_proxy(distro: &str) -> Option<(u16, Child)> {
         let mut cmd = hidden_command("wsl.exe");
-        cmd.args(["-d", distro, "--", "python3", "-u", "-c", WSL_TCP_PROXY_PY])
+        cmd.args(["-d", distro, "--exec", "python3", "-u", "-c", WSL_TCP_PROXY_PY])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -515,7 +518,7 @@ impl WslDockerBridge {
                         tokio::spawn(async move {
                             let _permit = permit;
                             let mut cmd = hidden_command("wsl.exe");
-                            cmd.args(["-d", &distro_inner, "--", "sh", "-c", WSL_SOCKET_RELAY_SH])
+                            cmd.args(["-d", &distro_inner, "--exec", "sh", "-c", WSL_SOCKET_RELAY_SH])
                                 .stdin(Stdio::piped())
                                 .stdout(Stdio::piped())
                                 .stderr(Stdio::null())

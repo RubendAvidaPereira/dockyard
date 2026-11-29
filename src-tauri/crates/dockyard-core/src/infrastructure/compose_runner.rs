@@ -138,7 +138,7 @@ pub fn build_compose_invocation(
         let mut args = vec![
             "-d".to_string(),
             distro,
-            "--".to_string(),
+            "--exec".to_string(),
             "sh".to_string(),
             "-c".to_string(),
             WSL_COMPOSE_SH.to_string(),
@@ -305,6 +305,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dockyard_domain::ConnectionMode;
 
     #[test]
     fn sanitizes_project_names_and_converts_wsl_paths() {
@@ -313,6 +314,46 @@ mod tests {
         assert_eq!(
             to_wsl_path(r"\\wsl$\Ubuntu\home\user\app\compose.yml"),
             "/home/user/app/compose.yml"
+        );
+    }
+
+    #[test]
+    fn builds_wsl_compose_invocation_with_exec_flag() {
+        let status = DockerEngineStatus {
+            connected: true,
+            connecting: Some(false),
+            target_label: "WSL · Ubuntu".into(),
+            mode: ConnectionMode::Wsl,
+            resolved_target: ResolvedTarget::Wsl,
+            wsl_distro: Some("Ubuntu".into()),
+            endpoint: "wsl://Ubuntu/var/run/docker.sock".into(),
+            error: None,
+            hint: None,
+        };
+        let inv = build_compose_invocation(
+            &status,
+            "my-stack",
+            r"C:\Users\dev\my stack\compose.yml",
+            r"C:\Users\dev\my stack",
+            None,
+            &["up".into(), "-d".into()],
+            false,
+        );
+        assert_eq!(inv.command, "wsl.exe");
+        assert_eq!(inv.args[0..5], ["-d", "Ubuntu", "--exec", "sh", "-c"]);
+        assert_eq!(
+            &inv.args[6..],
+            [
+                "docker-compose",
+                "-p",
+                "my-stack",
+                "-f",
+                "/mnt/c/Users/dev/my stack/compose.yml",
+                "--project-directory",
+                "/mnt/c/Users/dev/my stack",
+                "up",
+                "-d"
+            ]
         );
     }
 }

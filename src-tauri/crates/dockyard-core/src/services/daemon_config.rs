@@ -277,7 +277,7 @@ async fn read_wsl_daemon_config(distro: &str) -> Result<(bool, String, Option<St
             distro,
             "-u",
             "root",
-            "--",
+            "--exec",
             "sh",
             "-c",
             "if [ -f /etc/docker/daemon.json ]; then cat /etc/docker/daemon.json; else echo '__DOCKYARD_NO_FILE__'; fi",
@@ -303,7 +303,7 @@ async fn read_wsl_daemon_config(distro: &str) -> Result<(bool, String, Option<St
 async fn write_wsl_daemon_config(distro: &str, content: &str) -> Result<(), String> {
     let script = "mkdir -p /etc/docker && if [ -f /etc/docker/daemon.json ]; then cp /etc/docker/daemon.json /etc/docker/daemon.json.bak; fi && cat > /etc/docker/daemon.json";
     let mut child = hidden_command("wsl.exe")
-        .args(["-d", distro, "-u", "root", "--", "sh", "-c", script])
+        .args(["-d", distro, "-u", "root", "--exec", "sh", "-c", script])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -464,7 +464,7 @@ pub async fn restart_daemon(
             let distro = distro_opt.unwrap_or_default();
             let script = "if command -v systemctl >/dev/null 2>&1 && systemctl is-system-running >/dev/null 2>&1; then systemctl restart docker; elif command -v service >/dev/null 2>&1; then service docker restart; else pkill dockerd || true; fi";
             let out = hidden_command("wsl.exe")
-                .args(["-d", &distro, "-u", "root", "--", "sh", "-c", script])
+                .args(["-d", &distro, "-u", "root", "--exec", "sh", "-c", script])
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())

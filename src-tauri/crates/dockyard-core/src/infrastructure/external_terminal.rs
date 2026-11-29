@@ -92,7 +92,7 @@ pub fn build_cli_command(
             argv.push("wsl.exe".to_string());
             argv.push("-d".to_string());
             argv.push(distro.clone());
-            argv.push("--".to_string());
+            argv.push("--exec".to_string());
             argv.push("docker".to_string());
             argv.extend(docker_args);
         } else {
