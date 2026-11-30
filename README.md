@@ -188,9 +188,9 @@ Contributions, bug reports, and feature requests are welcome!
 - Please review our **[Code of Conduct](CODE_OF_CONDUCT.md)** before participating.
 - Found a security issue? Please report it privately following **[SECURITY.md](SECURITY.md)** rather than opening a public issue.
 
-## Code Signing & Privacy
+## Privacy
 
-Dockyard runs locally and collects **no telemetry or analytics**. Free Windows code signing is provided by [SignPath.io](https://signpath.io/), with certificates by [SignPath Foundation](https://signpath.org/)—see **[CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)** for details.
+Dockyard runs locally on your machine and collects **no telemetry, analytics, or usage data**.
 
 ## License
 

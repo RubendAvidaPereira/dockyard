@@ -41,7 +41,7 @@ When you submit a private vulnerability report, you can expect:
 1. **Acknowledgment:** Initial confirmation of receipt within **72 hours**.
 2. **Triage & Assessment:** Validation of the report, severity assessment, and follow-up questions within **7 days**.
 3. **Remediation:** Development and verification of a patch inside a private security fork associated with the GitHub Security Advisory.
-4. **Release & Advisory Publication:** Once a patched release is built, signed, and published, we will publish the security advisory and credit the reporter (unless you prefer to remain anonymous).
+4. **Release & Advisory Publication:** Once a patched release is built and published, we will publish the security advisory and credit the reporter (unless you prefer to remain anonymous).
 
 We kindly ask that you give maintainers a reasonable window to remediate and release a fix before publicly disclosing details of the vulnerability.
 
@@ -56,4 +56,4 @@ When evaluating potential security issues in Dockyard, please keep the following
   - The embedded Streamable HTTP MCP server is **disabled or locally bound (`127.0.0.1:47832`)** by default and supports constant-time Bearer token authentication. Issues involving auth bypass, cross-origin/DNS-rebinding exposure on localhost, or unintended network binding are **in scope**.
   - Enabling MCP intentionally grants the connected AI client access to Dockyard's 78 Docker management tools.
 - **Untrusted Container Metadata & Logs:** Cross-site scripting (XSS), command injection, or path traversal triggered by untrusted image names, container labels, environment variables, log output, or archive exports/imports (`.tar.gz`) are **strictly in scope**.
-- **Code Signing & Updates:** Official Windows binaries and installers are built exclusively in GitHub Actions and signed via SignPath Foundation, and in-app updates verify cryptographic Tauri updater signatures. See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) for full build provenance details.
+- **Release Builds & Updates:** Official release artifacts are built in automated GitHub Actions workflows, and in-app updates verify cryptographic Tauri updater signatures.
