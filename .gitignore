@@ -3,6 +3,7 @@ node_modules/
 dist/
 out/
 .vite/
+.vscode/
 *.tsbuildinfo
 coverage/
 
