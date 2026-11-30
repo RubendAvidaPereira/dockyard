@@ -17,6 +17,7 @@
 
   <p>
     <a href="#why-dockyard">Why Dockyard?</a> •
+    <a href="#how-dockyard-compares">Comparison</a> •
     <a href="#features">Features</a> •
     <a href="#installation">Installation</a> •
     <a href="#mcp-server">MCP Server</a> •
@@ -24,6 +25,10 @@
     <a href="#contributing">Contributing</a>
   </p>
 </div>
+
+<p align="center">
+  <img src="assets/screenshots/dashboard.png" alt="Dockyard Dashboard" width="840" />
+</p>
 
 ---
 
@@ -35,6 +40,19 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
 - **Direct WSL2 support (no Docker Desktop required):** Connects straight to `dockerd` inside any WSL2 Linux distribution, automatically discovering and waking distros in the background without flashing console windows.
 - **Complete day-to-day workflow:** Manage containers, Compose stacks, live logs, terminals, container and volume filesystems, images, networks, and `daemon.json` from one clean interface.
 - **Built-in MCP server:** Optionally expose 78 Docker tools over HTTP or stdio so AI assistants like Claude Desktop, Cursor, and Windsurf can inspect containers, triage logs, and manage stacks alongside you.
+
+---
+
+## How Dockyard Compares
+
+| Feature | Dockyard | Docker Desktop | Podman Desktop | Portainer |
+| --- | --- | --- | --- | --- |
+| **Architecture** | Native Rust + Tauri v2 | Electron + Managed VM | Electron | Web UI (Docker container) |
+| **Direct WSL2 `dockerd`** | Native auto-discovery & wake | Uses its own WSL2 distro | Podman machine VM | Manual socket mount |
+| **Built-in AI / MCP Server** | 78 tools (HTTP & stdio) | — | — | — |
+| **Portable Mode** | Yes (`portable.flag`) | — | — | — |
+| **Telemetry** | None | Optional / default on | Optional | Optional |
+| **License** | MIT (Free for all use) | Proprietary (Paid for larger orgs) | Apache 2.0 | CE / Paid Business |
 
 ---
 
@@ -61,6 +79,10 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
 - **Images:** Pull images with per-layer progress, inspect layer history, manage tags, and prune unused layers.
 - **Volumes:** Browse, edit, and delete files inside Docker volumes, export/import volumes as `.tar.gz` archives, and clone volumes in one click.
 - **Networks:** Create, inspect, prune, and attach or detach containers dynamically.
+
+<p align="center">
+  <img src="assets/screenshots/logs_viewer.png" alt="Dockyard Logs Viewer" width="840" />
+</p>
 
 ### Desktop Experience
 - **System tray control center:** Check engine status and running container counts, switch WSL2/Docker targets, toggle the MCP server, and jump to any view from the tray.
@@ -95,6 +117,9 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
    ```
    - **GNOME system tray:** Vanilla Debian GNOME requires `gnome-shell-extension-appindicator` to render tray icons (Dockyard still runs normally without it).
    - **Wayland + NVIDIA:** If the window renders blank on certain NVIDIA/Wayland drivers, launch with `WEBKIT_DISABLE_DMABUF_RENDERER=1 dockyard`.
+
+### Code Signing & Verification
+Official Windows release artifacts (`.msi` installer and Portable `.exe` binaries) are Authenticode-signed via [SignPath.io](https://signpath.io/) from automated GitHub Actions builds (see [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)). Every release also includes `SHA256SUMS` files so you can verify downloads locally.
 
 ---
 
