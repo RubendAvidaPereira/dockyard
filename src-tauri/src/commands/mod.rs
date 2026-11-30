@@ -1,5 +1,6 @@
 pub mod containers;
 pub mod engine;
+pub mod host_terminal;
 pub mod images;
 pub mod networks;
 pub mod stacks;

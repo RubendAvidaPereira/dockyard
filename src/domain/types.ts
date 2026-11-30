@@ -515,6 +515,37 @@ export interface CliCommandInfo {
   targetLabel: string
 }
 
+export type HostShellKind = 'windows' | 'wsl' | 'linux'
+
+export interface HostShellProfile {
+  id: string
+  label: string
+  kind: HostShellKind
+  shell: string
+  subtitle?: string
+  wslDistro?: string
+  wslState?: string
+  isDefault: boolean
+}
+
+export interface HostTerminalStartOptions {
+  profileId: string
+  cols?: number
+  rows?: number
+  cwd?: string
+}
+
+export interface HostTerminalStartResult {
+  sessionId: string
+  profile: HostShellProfile
+  cwd?: string
+}
+
+export interface ExternalHostTerminalRequest {
+  profileId: string
+  cwd?: string
+}
+
 export interface CreateVolumeRequest {
   name: string
   driver?: string
@@ -894,6 +925,18 @@ export interface HarborApi {
   revealHostPath: (hostPath: string) => Promise<void>
   pickUploadFile: (allowDirectory?: boolean) => Promise<string | null>
   pickSavePath: (defaultName: string) => Promise<string | null>
+
+  // Host PC CLI
+  listHostShellProfiles: () => Promise<HostShellProfile[]>
+  startHostTerminal: (opts: HostTerminalStartOptions) => Promise<HostTerminalStartResult>
+  sendHostTerminalInput: (sessionId: string, data: string) => void
+  resizeHostTerminal: (sessionId: string, cols: number, rows: number) => void
+  stopHostTerminal: (sessionId: string) => Promise<void>
+  openExternalHostTerminal: (req: ExternalHostTerminalRequest) => Promise<void>
+  onHostTerminalData: (cb: (payload: { sessionId: string; data: string }) => void) => () => void
+  onHostTerminalExit: (
+    cb: (payload: { sessionId: string; exitCode?: number; error?: string }) => void
+  ) => () => void
 }
 
 declare global {

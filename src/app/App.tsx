@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useEffect, useState } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { listen } from '@tauri-apps/api/event'
 import { queryClient } from './queryClient'
@@ -29,6 +29,7 @@ import { Volumes } from '@/features/volumes/VolumesPage'
 import { VolumeDetail } from '@/features/volumes/detail'
 import { Networks } from '@/features/networks/NetworksPage'
 import { Settings } from '@/features/settings/SettingsPage'
+import { HostTerminalPage } from '@/features/terminal/HostTerminalPage'
 
 const HarborShell: React.FC = () => {
   const {
@@ -41,6 +42,13 @@ const HarborShell: React.FC = () => {
   } = useAppStore()
   const { data: settings } = useSettings()
   const { data: engineStatus, refetch: refetchEngine } = useEngineStatus()
+  const [hasOpenedTerminal, setHasOpenedTerminal] = useState(activeNav === 'terminal')
+
+  useEffect(() => {
+    if (activeNav === 'terminal') {
+      setHasOpenedTerminal(true)
+    }
+  }, [activeNav])
 
   useDockerEventsSubscription()
   useAutoUpdateCheck(settings?.autoCheckUpdates ?? true)
@@ -106,6 +114,9 @@ const HarborShell: React.FC = () => {
   const connected = engineStatus?.connected ?? false
 
   const renderContent = (): React.ReactNode => {
+    if (activeNav === 'terminal') {
+      return null
+    }
     if (activeNav === 'settings') {
       return <Settings />
     }
@@ -143,7 +154,14 @@ const HarborShell: React.FC = () => {
       <Titlebar />
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar />
-        <main className="flex-1 min-w-0 overflow-y-auto bg-base">{renderContent()}</main>
+        <main className="flex-1 min-w-0 overflow-y-auto bg-base relative">
+          {hasOpenedTerminal && (
+            <div className={activeNav === 'terminal' ? 'h-full flex flex-col' : 'hidden'}>
+              <HostTerminalPage isVisible={activeNav === 'terminal'} />
+            </div>
+          )}
+          {renderContent()}
+        </main>
       </div>
       <StatusFooter />
       <CommandPalette />

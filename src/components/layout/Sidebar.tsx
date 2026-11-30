@@ -9,7 +9,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
-  Settings
+  Settings,
+  TerminalSquare
 } from 'lucide-react'
 import { NavSection, useAppStore } from '@/app/store/appStore'
 import {
@@ -22,7 +23,8 @@ import {
 } from '@/hooks/useDockerQueries'
 
 export const Sidebar: React.FC = () => {
-  const { activeNav, setActiveNav, sidebarCollapsed, toggleSidebar } = useAppStore()
+  const { activeNav, setActiveNav, sidebarCollapsed, toggleSidebar, activeHostTerminalCount } =
+    useAppStore()
   const { data: engineStatus } = useEngineStatus()
   const connected = engineStatus?.connected ?? false
 
@@ -83,6 +85,13 @@ export const Sidebar: React.FC = () => {
       label: 'Networks',
       icon: <Network className="w-4 h-4" />,
       badge: connected ? networks.length : undefined
+    },
+    {
+      id: 'terminal',
+      label: 'Terminal',
+      icon: <TerminalSquare className="w-4 h-4" />,
+      badge: activeHostTerminalCount > 0 ? activeHostTerminalCount : undefined,
+      badgeAccent: activeHostTerminalCount > 0
     }
   ]
 

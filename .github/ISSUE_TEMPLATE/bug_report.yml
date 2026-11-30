@@ -1,0 +1,87 @@
+name: Bug Report
+description: Report a bug, crash, or unexpected behavior in Dockyard
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please fill out the details below so we can reproduce and fix it quickly.
+        > **Security Note:** Do **not** report security vulnerabilities here. Please use [GitHub Private Vulnerability Reporting](https://github.com/RubendAvidaPereira/dockyard/security/advisories/new) instead (see `SECURITY.md`).
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Bug Summary
+      description: A clear and concise description of what went wrong.
+      placeholder: Containers with custom entrypoint arguments fail to start from the Create Container modal...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Dockyard Version & Package Format
+      description: Which version and distribution format are you running?
+      placeholder: e.g., v1.0.0 (.msi), v1.0.0 (Portable .zip), v1.0.0 (.deb), or commit SHA
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11
+        - Windows 10
+        - Ubuntu / Debian Linux
+        - Other Linux Distribution
+    validations:
+      required: true
+
+  - type: input
+    id: os_details
+    attributes:
+      label: OS Build & WSL2 Details (Optional)
+      description: Exact OS build, WSL2 distribution, or desktop environment/display server (X11/Wayland) if relevant.
+      placeholder: e.g., Windows 11 24H2 (Build 26100) + WSL2 Ubuntu 24.04
+
+  - type: dropdown
+    id: engine_target
+    attributes:
+      label: Docker Engine Connection Target
+      options:
+        - Windows Named Pipe (//./pipe/docker_engine)
+        - WSL2 Distribution (/var/run/docker.sock relay)
+        - Linux Local Socket (/var/run/docker.sock)
+        - Custom / Remote Endpoint (tcp://, http://, https://, unix://)
+        - Not Connected / Startup Issue
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps to trigger the behavior.
+      value: |
+        1. Open Dockyard and navigate to '...'
+        2. Click on '...'
+        3. Observe error...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What did you expect to happen, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs, Error Output, or Screenshots (Optional)
+      description: Paste any relevant terminal output, Docker errors, or drag-and-drop screenshots here. Remove any sensitive tokens or paths first.
+      render: shell

@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 use tokio::sync::broadcast;
 
 use dockyard_core::infrastructure::docker_client::DockerClientManager;
+use dockyard_core::services::host_terminal::HostTerminalRegistry;
 use dockyard_core::services::logs::MultiLogRegistry;
 use dockyard_core::services::stacks::StackRuntime;
 use dockyard_core::services::streams::StreamRegistry;
@@ -16,6 +17,7 @@ pub struct AppState {
     pub volume_pool: VolumeHelperPool,
     pub stacks: StackRuntime,
     pub streams: StreamRegistry,
+    pub host_terminals: HostTerminalRegistry,
     pub multi_logs: MultiLogRegistry,
     pub mcp: HarborMcpHttpServer,
     pub is_quitting: Arc<AtomicBool>,
@@ -31,6 +33,7 @@ impl AppState {
         let volume_pool = VolumeHelperPool::new();
         let (stacks, stack_out_rx, stack_status_rx) = StackRuntime::new();
         let streams = StreamRegistry::new();
+        let host_terminals = HostTerminalRegistry::new();
         let multi_logs = MultiLogRegistry::new();
         let mcp = HarborMcpHttpServer::new(docker.clone(), volume_pool.clone(), stacks.clone());
 
@@ -39,6 +42,7 @@ impl AppState {
             volume_pool,
             stacks,
             streams,
+            host_terminals,
             multi_logs,
             mcp,
             is_quitting: Arc::new(AtomicBool::new(false)),
@@ -57,6 +61,7 @@ impl AppState {
 
     pub async fn shutdown(&self) {
         self.cleanup_active_sessions().await;
+        self.host_terminals.cleanup_all();
         self.mcp.stop().await;
         self.docker.teardown().await;
     }

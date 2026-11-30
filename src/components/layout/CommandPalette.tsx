@@ -14,7 +14,12 @@ import {
   Terminal
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
-import { useContainers, useEngineStatus, useVolumes } from '@/hooks/useDockerQueries'
+import {
+  useContainers,
+  useEngineStatus,
+  useHostShellProfiles,
+  useVolumes
+} from '@/hooks/useDockerQueries'
 
 interface PaletteAction {
   id: string
@@ -33,11 +38,13 @@ export const CommandPalette: React.FC = () => {
     openContainerDetail,
     openContainerFiles,
     openVolumeDetail,
+    openHostTerminal,
     addToast
   } = useAppStore()
   const { data: engineStatus } = useEngineStatus()
   const { data: containers = [] } = useContainers(engineStatus?.connected ?? false)
   const { data: volumes = [] } = useVolumes(engineStatus?.connected ?? false)
+  const { data: hostProfiles = [] } = useHostShellProfiles()
   const [query, setQuery] = useState('')
 
   useEffect(() => {
@@ -110,12 +117,27 @@ export const CommandPalette: React.FC = () => {
         onSelect: () => setActiveNav('networks')
       },
       {
+        id: 'nav-terminal',
+        label: 'Open Host Terminal (PC CLI)',
+        subtitle: 'Windows, WSL2, or Linux shell',
+        icon: <Terminal className="w-4 h-4 text-accent" />,
+        onSelect: () => openHostTerminal()
+      },
+      {
         id: 'nav-settings',
         label: 'Go to Settings',
         icon: <Settings className="w-4 h-4 text-accent" />,
         onSelect: () => setActiveNav('settings')
       }
     ]
+
+    const hostShellItems: PaletteAction[] = hostProfiles.map((p) => ({
+      id: `host-shell-${p.id}`,
+      label: `Open Terminal — ${p.label}`,
+      subtitle: p.subtitle ?? p.kind,
+      icon: <Terminal className="w-4 h-4 text-success" />,
+      onSelect: () => openHostTerminal(p.id)
+    }))
 
     const containerItems: PaletteAction[] = containers.flatMap((c) => [
       {
@@ -179,7 +201,7 @@ export const CommandPalette: React.FC = () => {
       }
     ])
 
-    const all = [...containerItems, ...volumeItems, ...navItems]
+    const all = [...containerItems, ...volumeItems, ...hostShellItems, ...navItems]
     const q = query.trim().toLowerCase()
     if (!q) return all.slice(0, 16)
     return all
@@ -191,12 +213,14 @@ export const CommandPalette: React.FC = () => {
   }, [
     containers,
     volumes,
+    hostProfiles,
     query,
     setActiveNav,
     openLogs,
     openContainerDetail,
     openContainerFiles,
     openVolumeDetail,
+    openHostTerminal,
     addToast
   ])
 

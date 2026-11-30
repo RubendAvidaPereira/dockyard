@@ -33,6 +33,7 @@ pub fn build_linux_autostart_desktop_entry(exe_path: &str, start_minimized: bool
          Comment=Fast, native Docker Engine UI and MCP server\n\
          Exec={exec}\n\
          Icon=dockyard\n\
+         StartupWMClass=Dockyard\n\
          Terminal=false\n\
          Categories=Development;System;\n\
          X-GNOME-Autostart-enabled=true\n"
@@ -197,6 +198,7 @@ mod tests {
         let entry = build_linux_autostart_desktop_entry("/usr/bin/dockyard", true);
         assert!(entry.contains("[Desktop Entry]"));
         assert!(entry.contains("Exec=\"/usr/bin/dockyard\" --autostart --minimized"));
+        assert!(entry.contains("StartupWMClass=Dockyard"));
         assert!(entry.contains("X-GNOME-Autostart-enabled=true"));
     }
 }

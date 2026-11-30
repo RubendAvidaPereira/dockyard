@@ -10,6 +10,9 @@ pub const STATS_DATA: &str = "stats:data";
 pub const EXEC_DATA: &str = "exec:data";
 pub const EXEC_EXIT: &str = "exec:exit";
 
+pub const HOST_TERMINAL_DATA: &str = "host-terminal:data";
+pub const HOST_TERMINAL_EXIT: &str = "host-terminal:exit";
+
 pub const IMAGES_PULL_PROGRESS: &str = "images:pull-progress";
 
 pub const STACKS_OUTPUT: &str = "stacks:output";

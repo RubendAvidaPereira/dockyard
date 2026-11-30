@@ -12,9 +12,11 @@ import type {
   DockerEngineStatus,
   DockerEventMessage,
   ExecStartOptions,
+  ExternalHostTerminalRequest,
   ExternalTerminalRequest,
   FsWriteFileRequest,
   HarborApi,
+  HostTerminalStartOptions,
   LogChunk,
   LogSearchRequest,
   MultiLogBatchEvent,
@@ -233,6 +235,26 @@ export function createTauriHarborApi(): HarborApi {
     revealHostPath: (hostPath: string) => invoke('host_reveal_path', { hostPath }),
     pickUploadFile: (allowDirectory?: boolean) =>
       invoke('host_pick_upload_file', { allowDirectory: allowDirectory ?? false }),
-    pickSavePath: (defaultName: string) => invoke('host_pick_save_path', { defaultName })
+    pickSavePath: (defaultName: string) => invoke('host_pick_save_path', { defaultName }),
+
+    // Host PC CLI
+    listHostShellProfiles: () => invoke('host_terminal_profiles'),
+    startHostTerminal: (opts: HostTerminalStartOptions) => invoke('host_terminal_start', { opts }),
+    sendHostTerminalInput: (sessionId: string, data: string) => {
+      void invoke('host_terminal_input', { sessionId, data })
+    },
+    resizeHostTerminal: (sessionId: string, cols: number, rows: number) => {
+      void invoke('host_terminal_resize', { sessionId, cols, rows })
+    },
+    stopHostTerminal: (sessionId: string) => invoke('host_terminal_stop', { sessionId }),
+    openExternalHostTerminal: (req: ExternalHostTerminalRequest) =>
+      invoke('host_terminal_open_external', { req }),
+    onHostTerminalData: (cb) =>
+      subscribe<{ sessionId: string; data: string }>(TAURI_EVENTS.HOST_TERMINAL_DATA, cb),
+    onHostTerminalExit: (cb) =>
+      subscribe<{ sessionId: string; exitCode?: number; error?: string }>(
+        TAURI_EVENTS.HOST_TERMINAL_EXIT,
+        cb
+      )
   }
 }

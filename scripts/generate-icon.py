@@ -10,6 +10,7 @@ OUT_ICO = os.path.join(TAURI_ICONS_DIR, "icon.ico")
 OUT_ICON_32 = os.path.join(TAURI_ICONS_DIR, "32x32.png")
 OUT_ICON_128 = os.path.join(TAURI_ICONS_DIR, "128x128.png")
 OUT_ICON_256 = os.path.join(TAURI_ICONS_DIR, "128x128@2x.png")
+OUT_ICON_512 = os.path.join(TAURI_ICONS_DIR, "icon.png")
 OUT_RENDERER_PNG = os.path.join(ROOT, "src", "assets", "dockyard-icon.png")
 
 
@@ -142,12 +143,13 @@ def main() -> None:
     master.resize((32, 32), Image.Resampling.LANCZOS).save(OUT_ICON_32, format="PNG", optimize=True)
     master.resize((128, 128), Image.Resampling.LANCZOS).save(OUT_ICON_128, format="PNG", optimize=True)
     master.resize((256, 256), Image.Resampling.LANCZOS).save(OUT_ICON_256, format="PNG", optimize=True)
+    master.resize((512, 512), Image.Resampling.LANCZOS).save(OUT_ICON_512, format="PNG", optimize=True)
 
     os.makedirs(os.path.dirname(OUT_RENDERER_PNG), exist_ok=True)
     master.resize((128, 128), Image.Resampling.LANCZOS).save(OUT_RENDERER_PNG, format="PNG", optimize=True)
 
     write_ico(master, OUT_ICO)
-    print(f"Generated {OUT_ICO}, {OUT_ICON_32}, {OUT_ICON_128}, {OUT_ICON_256}, and {OUT_RENDERER_PNG}")
+    print(f"Generated {OUT_ICO}, {OUT_ICON_32}, {OUT_ICON_128}, {OUT_ICON_256}, {OUT_ICON_512}, and {OUT_RENDERER_PNG}")
 
 
 if __name__ == "__main__":

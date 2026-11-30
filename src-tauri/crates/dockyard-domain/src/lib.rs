@@ -6,6 +6,7 @@ pub mod logs;
 pub mod network;
 pub mod settings;
 pub mod stack;
+pub mod terminal;
 pub mod volume;
 
 pub use container::*;
@@ -16,4 +17,5 @@ pub use logs::*;
 pub use network::*;
 pub use settings::*;
 pub use stack::*;
+pub use terminal::*;
 pub use volume::*;

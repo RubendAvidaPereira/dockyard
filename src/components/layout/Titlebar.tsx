@@ -23,10 +23,13 @@ import { useEngineStatus, usePlatformInfo, useWslDistros } from '@/hooks/useDock
 
 export const Titlebar: React.FC = () => {
   const {
+    activeNav,
     resolvedTheme,
     theme,
     setTheme,
     setCommandPaletteOpen,
+    openHostTerminal,
+    activeHostTerminalCount,
     addToast
   } = useAppStore()
   const { data: platform } = usePlatformInfo()
@@ -295,6 +298,23 @@ export const Titlebar: React.FC = () => {
             )}
           </button>
         )}
+
+        <button
+          type="button"
+          onClick={() => openHostTerminal()}
+          className={`relative p-1.5 mr-1 rounded-md transition-colors ${
+            activeNav === 'terminal'
+              ? 'bg-accent-soft text-accent'
+              : 'hover:bg-elevated text-secondary hover:text-primary'
+          }`}
+          title="Open Host PC Terminal (Windows / WSL / Linux)"
+          aria-label="Open Host Terminal"
+        >
+          <TerminalSquare className="w-3.5 h-3.5" />
+          {activeHostTerminalCount > 0 && (
+            <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-success" />
+          )}
+        </button>
 
         <button
           onClick={handleToggleTheme}

@@ -22,7 +22,8 @@ export const queryKeys = {
   volumeDetail: (name: string) => ['volumes', 'detail', name] as const,
   networks: ['networks'] as const,
   settings: ['settings'] as const,
-  mcpStatus: ['mcp', 'status'] as const
+  mcpStatus: ['mcp', 'status'] as const,
+  hostShellProfiles: ['host-terminal', 'profiles'] as const
 }
 
 export function usePlatformInfo() {
@@ -128,6 +129,14 @@ export function useMcpStatus() {
     queryKey: queryKeys.mcpStatus,
     queryFn: () => window.harbor.getMcpStatus(),
     refetchInterval: 5000
+  })
+}
+
+export function useHostShellProfiles() {
+  return useQuery({
+    queryKey: queryKeys.hostShellProfiles,
+    queryFn: () => window.harbor.listHostShellProfiles(),
+    staleTime: 15000
   })
 }
 

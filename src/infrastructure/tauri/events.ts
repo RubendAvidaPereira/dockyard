@@ -7,6 +7,8 @@ export const TAURI_EVENTS = {
   STATS_DATA: 'stats:data',
   EXEC_DATA: 'exec:data',
   EXEC_EXIT: 'exec:exit',
+  HOST_TERMINAL_DATA: 'host-terminal:data',
+  HOST_TERMINAL_EXIT: 'host-terminal:exit',
   IMAGES_PULL_PROGRESS: 'images:pull-progress',
   STACKS_OUTPUT: 'stacks:output',
   STACKS_OP_STATUS: 'stacks:op-status',

@@ -3,6 +3,7 @@ use std::process::Command;
 use crate::config::settings::load_settings;
 use crate::infrastructure::docker_client::DockerClientManager;
 use crate::services::exec_user::{inspect_container_user, resolve_non_root_user_from_config};
+use crate::services::host_terminal::{build_host_shell_program_and_args, resolve_host_shell_profile};
 use dockyard_domain::{CliCommandInfo, DockerEngineStatus, ExternalTerminalRequest, ResolvedTarget};
 
 fn quote_arg_for_display(arg: &str) -> String {
@@ -304,6 +305,83 @@ pub async fn open_external_terminal(
         command: display,
         target_label: title,
     })
+}
+
+pub async fn open_external_host_terminal(
+    profile_id: &str,
+    cwd: Option<&str>,
+) -> Result<(), String> {
+    let profile = resolve_host_shell_profile(profile_id).await?;
+    let (program, args, native_cwd) = build_host_shell_program_and_args(&profile, cwd);
+    let title = format!("Dockyard: {}", profile.label);
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut wt_args = vec!["new-tab".to_string(), "--title".to_string(), title.clone()];
+        if let Some(ref dir) = native_cwd {
+            wt_args.push("-d".to_string());
+            wt_args.push(dir.clone());
+        }
+        wt_args.push(program.clone());
+        wt_args.extend(args.clone());
+
+        if Command::new("wt.exe").args(&wt_args).spawn().is_err() {
+            let mut cmd_args = vec!["/c".to_string(), "start".to_string(), title];
+            if let Some(ref dir) = native_cwd {
+                cmd_args.push("/d".to_string());
+                cmd_args.push(dir.clone());
+            }
+            cmd_args.push(program);
+            cmd_args.extend(args);
+            Command::new("cmd.exe")
+                .args(&cmd_args)
+                .spawn()
+                .map_err(|e| format!("Failed to launch external terminal: {e}"))?;
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let mut argv = vec![program];
+        argv.extend(args);
+        const TERMINALS: [&str; 9] = [
+            "x-terminal-emulator",
+            "gnome-terminal",
+            "kgx",
+            "konsole",
+            "xfce4-terminal",
+            "alacritty",
+            "kitty",
+            "wezterm",
+            "xterm",
+        ];
+        let mut launched = false;
+        for bin in TERMINALS {
+            let term_args = build_linux_terminal_launch(bin, &title, &argv);
+            let mut cmd = Command::new(bin);
+            cmd.args(&term_args);
+            if let Some(ref dir) = native_cwd {
+                cmd.current_dir(dir);
+            }
+            if cmd.spawn().is_ok() {
+                launched = true;
+                break;
+            }
+        }
+        if !launched {
+            return Err(
+                "No supported Linux terminal emulator found. Install gnome-terminal, konsole, xfce4-terminal, or xterm."
+                    .to_string(),
+            );
+        }
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (program, args, native_cwd, title);
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]

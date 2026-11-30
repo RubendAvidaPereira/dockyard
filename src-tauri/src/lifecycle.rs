@@ -11,7 +11,9 @@ use dockyard_domain::{
 use crate::events;
 use crate::platform::startup::apply_launch_at_startup;
 use crate::platform::tray::{init_tray, refresh_tray_menu};
-use crate::platform::window::{notify_close_to_tray_once, notify_tray, show_main_window};
+use crate::platform::window::{
+    apply_window_icon, notify_close_to_tray_once, notify_tray, show_main_window,
+};
 use crate::state::AppState;
 
 pub fn setup_app(
@@ -43,6 +45,10 @@ pub fn setup_app(
             }
         }
     };
+
+    if let Some(win) = handle.get_webview_window("main") {
+        apply_window_icon(&win);
+    }
 
     let start_minimized = tray_ok && (has_minimized || (has_autostart && settings.start_minimized));
     if start_minimized {

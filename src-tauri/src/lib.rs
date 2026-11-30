@@ -130,6 +130,12 @@ pub fn run() {
             commands::system::host_reveal_path,
             commands::system::host_pick_upload_file,
             commands::system::host_pick_save_path,
+            commands::host_terminal::host_terminal_profiles,
+            commands::host_terminal::host_terminal_start,
+            commands::host_terminal::host_terminal_input,
+            commands::host_terminal::host_terminal_resize,
+            commands::host_terminal::host_terminal_stop,
+            commands::host_terminal::host_terminal_open_external,
             commands::updater::updater_check,
             commands::updater::updater_install,
         ])

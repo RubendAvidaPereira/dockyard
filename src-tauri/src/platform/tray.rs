@@ -70,6 +70,7 @@ pub async fn build_tray_menu(
         .item(&MenuItemBuilder::with_id("nav:images", "Images").build(app)?)
         .item(&MenuItemBuilder::with_id("nav:volumes", "Volumes").build(app)?)
         .item(&MenuItemBuilder::with_id("nav:networks", "Networks").build(app)?)
+        .item(&MenuItemBuilder::with_id("nav:terminal", "Host Terminal").build(app)?)
         .item(&MenuItemBuilder::with_id("nav:settings", "Settings").build(app)?)
         .build()?;
 

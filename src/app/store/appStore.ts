@@ -23,6 +23,7 @@ export type NavSection =
   | 'images'
   | 'volumes'
   | 'networks'
+  | 'terminal'
   | 'settings'
 
 export interface LogsTarget {
@@ -59,6 +60,8 @@ interface AppState {
   recentEvents: DockerEventMessage[]
   logsTarget: LogsTarget | null
   settingsSectionTarget: string | null
+  pendingHostTerminalProfileId: string | null
+  activeHostTerminalCount: number
   updateStatus: UpdateStatus
   updateInfo: UpdateCheckResult | null
   updateProgress: UpdateProgressEvent | null
@@ -69,6 +72,9 @@ interface AppState {
   setActiveNav: (nav: NavSection) => void
   openSettingsSection: (sectionId: string) => void
   clearSettingsSectionTarget: () => void
+  openHostTerminal: (profileId?: string) => void
+  clearPendingHostTerminalProfile: () => void
+  setActiveHostTerminalCount: (count: number) => void
   openLogs: (target?: LogsTarget) => void
   clearLogsTarget: () => void
   openContainerDetail: (id: string, tab?: ContainerDetailTab) => void
@@ -114,6 +120,8 @@ export const useAppStore = create<AppState>((set) => ({
   recentEvents: [],
   logsTarget: null,
   settingsSectionTarget: null,
+  pendingHostTerminalProfileId: null,
+  activeHostTerminalCount: 0,
   updateStatus: 'idle',
   updateInfo: null,
   updateProgress: null,
@@ -136,6 +144,16 @@ export const useAppStore = create<AppState>((set) => ({
       settingsSectionTarget: sectionId
     }),
   clearSettingsSectionTarget: () => set({ settingsSectionTarget: null }),
+  openHostTerminal: (profileId) =>
+    set({
+      activeNav: 'terminal',
+      selectedContainerId: null,
+      selectedVolumeName: null,
+      settingsSectionTarget: null,
+      pendingHostTerminalProfileId: profileId ?? null
+    }),
+  clearPendingHostTerminalProfile: () => set({ pendingHostTerminalProfileId: null }),
+  setActiveHostTerminalCount: (activeHostTerminalCount) => set({ activeHostTerminalCount }),
   openLogs: (target) =>
     set({
       activeNav: 'logs',

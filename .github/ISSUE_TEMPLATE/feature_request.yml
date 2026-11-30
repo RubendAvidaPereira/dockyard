@@ -1,0 +1,50 @@
+name: Feature Request
+description: Suggest a new feature, UI improvement, or MCP capability for Dockyard
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make Dockyard better? Tell us about the workflow you want to improve!
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Feature Area
+      description: Which part of Dockyard does this relate to?
+      options:
+        - Containers, Terminal & Filesystem
+        - Docker Compose Stacks
+        - Logs & Error Triage
+        - Images, Volumes & Networks
+        - Docker Engine & WSL2 Connection
+        - MCP Server (HTTP / Stdio Tools)
+        - Desktop Shell, System Tray & Startup
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What workflow friction or limitation are you trying to solve?
+      placeholder: When inspecting multi-container Compose stacks, I often need to...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature working in Dockyard.
+      placeholder: Add an option in the Stacks view that allows...
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or Additional Context (Optional)
+      description: Any workarounds you currently use, mockups, or examples from other tools.
