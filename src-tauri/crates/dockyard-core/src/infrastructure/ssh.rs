@@ -464,6 +464,39 @@ pub fn build_ssh_dial_stdio_args(spec: &SshTargetSpec) -> Vec<String> {
     args
 }
 
+/// Builds OpenSSH CLI arguments for running a non-interactive remote shell command.
+pub fn build_ssh_exec_args(spec: &SshTargetSpec, remote_cmd: &str) -> Vec<String> {
+    let mut args = vec!["-T".to_string()];
+    append_auth_mode_flags(&mut args, spec);
+    args.extend([
+        "-o".to_string(),
+        "ConnectTimeout=15".to_string(),
+        "-o".to_string(),
+        "ServerAliveInterval=15".to_string(),
+        "-o".to_string(),
+        "ServerAliveCountMax=3".to_string(),
+    ]);
+    append_common_ssh_flags(&mut args, spec);
+    args.push("--".to_string());
+    args.push(spec.destination());
+    args.push(remote_cmd.to_string());
+    args
+}
+
+/// Builds a non-interactive Tokio SSH command configured with Dockyard's askpass / key flags.
+pub fn build_ssh_exec_command(spec: &SshTargetSpec, remote_cmd: &str) -> Result<Command, String> {
+    let ssh_bin = find_ssh_binary();
+    let args = build_ssh_exec_args(spec, remote_cmd);
+    let mut cmd = hidden_command(&ssh_bin);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    apply_ssh_auth_env(&mut cmd, spec)?;
+    Ok(cmd)
+}
+
 /// Builds OpenSSH CLI arguments for an interactive shell session (used by Host Terminal).
 pub fn build_ssh_interactive_args(spec: &SshTargetSpec, cwd: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
@@ -1345,5 +1378,34 @@ Host staging
 
         assert!(should_reject_askpass_prompt("Are you sure you want to continue connecting (yes/no/[fingerprint])?"));
         assert!(!should_reject_askpass_prompt("deploy@vps.example.com's password:"));
+    }
+
+    #[test]
+    fn builds_non_interactive_ssh_exec_args() {
+        let key_spec = parse_ssh_url(
+            "ssh://deploy@vps.example.com:2222",
+            Some("/home/me/.ssh/id_ed25519"),
+            None,
+        )
+        .unwrap();
+        let key_args = build_ssh_exec_args(&key_spec, "sh -c 'id -u'");
+        assert!(key_args.contains(&"-T".to_string()));
+        assert!(key_args.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+        assert!(key_args.windows(2).any(|w| w == ["-p", "2222"]));
+        assert!(key_args.windows(2).any(|w| w == ["-i", "/home/me/.ssh/id_ed25519"]));
+        assert_eq!(
+            &key_args[key_args.len() - 3..],
+            ["--", "deploy@vps.example.com", "sh -c 'id -u'"]
+        );
+
+        let pw_spec = key_spec.with_auth(SshAuthMethod::Password, Some("pw".into()));
+        let pw_args = build_ssh_exec_args(&pw_spec, "uname -a");
+        assert!(pw_args.windows(2).any(|w| w == ["-o", "BatchMode=no"]));
+        assert!(pw_args.windows(2).any(|w| w == ["-o", "PubkeyAuthentication=no"]));
+        assert!(!pw_args.contains(&"-i".to_string()));
+        assert_eq!(
+            &pw_args[pw_args.len() - 3..],
+            ["--", "deploy@vps.example.com", "uname -a"]
+        );
     }
 }

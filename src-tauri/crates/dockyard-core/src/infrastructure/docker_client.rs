@@ -351,6 +351,16 @@ impl DockerClientManager {
         self.connect_internal(config, false).await
     }
 
+    pub async fn reconnect(&self) -> DockerEngineStatus {
+        let config = self
+            .last_config
+            .read()
+            .await
+            .clone()
+            .unwrap_or_else(|| load_settings().connection);
+        self.connect(config).await
+    }
+
     fn connect_internal(
         &self,
         config: DockerConnectionConfig,

@@ -1,6 +1,7 @@
 pub mod container_fs;
 pub mod containers;
 pub mod daemon_config;
+pub mod engine_updater;
 pub mod exec_user;
 pub mod host_terminal;
 pub mod images;
