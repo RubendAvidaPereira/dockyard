@@ -9,6 +9,7 @@ export const queryKeys = {
   systemInfo: ['engine', 'info'] as const,
   diskUsage: ['engine', 'df'] as const,
   wslDistros: ['engine', 'wsl-distros'] as const,
+  sshConfigHosts: ['engine', 'ssh-config-hosts'] as const,
   daemonConfig: (wslDistro?: string) =>
     ['engine', 'daemon-config', wslDistro ?? 'active'] as const,
   containers: ['containers'] as const,
@@ -48,6 +49,15 @@ export function useWslDistros(enabled = true) {
     queryFn: () => window.harbor.listWslDistros(),
     enabled,
     staleTime: 15000
+  })
+}
+
+export function useSshConfigHosts(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.sshConfigHosts,
+    queryFn: () => window.harbor.listSshConfigHosts(),
+    enabled,
+    staleTime: 30000
   })
 }
 

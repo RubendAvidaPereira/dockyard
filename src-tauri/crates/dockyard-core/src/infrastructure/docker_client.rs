@@ -7,11 +7,18 @@ use tokio::sync::{Mutex, RwLock, broadcast};
 use tokio::task::JoinHandle;
 use tokio::time::{Duration, sleep};
 
+use crate::config::settings::load_settings;
+use crate::config::ssh_secrets;
+use crate::infrastructure::ssh::{
+    SshDockerBridge, SshTargetSpec, is_forwarding_prohibited, is_ssh_url, parse_ssh_url,
+    ssh_error_hint,
+};
 #[cfg(target_os = "windows")]
 use crate::infrastructure::wsl::{list_wsl_distros, rank_wsl_candidates};
 use crate::infrastructure::wsl::{WslDockerBridge, wait_for_wsl_docker_ready};
 use dockyard_domain::{
     ConnectionMode, DockerConnectionConfig, DockerEngineStatus, DockerEventMessage, ResolvedTarget,
+    SshAuthMethod,
 };
 
 const RECONNECT_DELAYS_MS: [u64; 4] = [4000, 6000, 10000, 15000];
@@ -126,6 +133,7 @@ pub struct DockerClientManager {
     recent_events: Arc<RwLock<VecDeque<DockerEventMessage>>>,
     last_config: Arc<RwLock<Option<DockerConnectionConfig>>>,
     wsl_bridge: Arc<Mutex<Option<WslDockerBridge>>>,
+    ssh_bridge: Arc<Mutex<Option<SshDockerBridge>>>,
     event_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     reconnect_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     reconnect_attempt: Arc<AtomicU64>,
@@ -153,6 +161,7 @@ impl DockerClientManager {
                 mode: ConnectionMode::Auto,
                 resolved_target: ResolvedTarget::None,
                 wsl_distro: None,
+                ssh_target_id: None,
                 endpoint: String::new(),
                 error: None,
                 hint: None,
@@ -160,6 +169,7 @@ impl DockerClientManager {
             recent_events: Arc::new(RwLock::new(VecDeque::with_capacity(200))),
             last_config: Arc::new(RwLock::new(None)),
             wsl_bridge: Arc::new(Mutex::new(None)),
+            ssh_bridge: Arc::new(Mutex::new(None)),
             event_task: Arc::new(Mutex::new(None)),
             reconnect_task: Arc::new(Mutex::new(None)),
             reconnect_attempt: Arc::new(AtomicU64::new(0)),
@@ -167,6 +177,18 @@ impl DockerClientManager {
             event_tx,
             status_tx,
         }
+    }
+
+    pub async fn active_ssh_tunnel_url(&self) -> Option<String> {
+        let guard = self.ssh_bridge.lock().await;
+        guard
+            .as_ref()
+            .map(|b| format!("http://127.0.0.1:{}", b.port()))
+    }
+
+    pub async fn active_ssh_spec(&self) -> Option<SshTargetSpec> {
+        let guard = self.ssh_bridge.lock().await;
+        guard.as_ref().map(|b| b.spec.clone())
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<DockerEventMessage> {
@@ -240,7 +262,36 @@ impl DockerClientManager {
         *self.reconnect_task.lock().await = Some(handle);
     }
 
+    fn resolve_ssh_label(config: &DockerConnectionConfig) -> String {
+        if let Some(ref id) = config.ssh_target_id {
+            if let Some(target) = load_settings().ssh_targets.into_iter().find(|t| &t.id == id) {
+                return target.name;
+            }
+        }
+        if let Some(ref host) = config.ssh_host {
+            let trimmed = host.trim();
+            if !trimmed.is_empty() {
+                return trimmed
+                    .strip_prefix("ssh://")
+                    .unwrap_or(trimmed)
+                    .to_string();
+            }
+        }
+        if let Some(ref custom) = config.custom_host {
+            let trimmed = custom.trim();
+            if is_ssh_url(trimmed) {
+                return trimmed[6..].to_string();
+            }
+        }
+        "Remote".to_string()
+    }
+
     async fn emit_connecting(&self, config: &DockerConnectionConfig, label: &str) {
+        let endpoint = if config.mode == ConnectionMode::Ssh {
+            config.ssh_host.clone().unwrap_or_default()
+        } else {
+            config.custom_host.clone().unwrap_or_default()
+        };
         let next = DockerEngineStatus {
             connected: false,
             connecting: Some(true),
@@ -248,7 +299,8 @@ impl DockerClientManager {
             mode: config.mode,
             resolved_target: ResolvedTarget::None,
             wsl_distro: config.wsl_distro.clone(),
-            endpoint: config.custom_host.clone().unwrap_or_default(),
+            ssh_target_id: config.ssh_target_id.clone(),
+            endpoint,
             error: None,
             hint: None,
         };
@@ -270,7 +322,13 @@ impl DockerClientManager {
             ),
             ConnectionMode::Windows => "Windows (Offline)".to_string(),
             ConnectionMode::Unix => "Linux (Offline)".to_string(),
+            ConnectionMode::Ssh => format!("SSH · {} (Offline)", Self::resolve_ssh_label(config)),
             _ => "Docker Offline".to_string(),
+        };
+        let endpoint = if config.mode == ConnectionMode::Ssh {
+            config.ssh_host.clone().unwrap_or_default()
+        } else {
+            config.custom_host.clone().unwrap_or_default()
         };
         let next = DockerEngineStatus {
             connected: false,
@@ -279,7 +337,8 @@ impl DockerClientManager {
             mode: config.mode,
             resolved_target: ResolvedTarget::None,
             wsl_distro: config.wsl_distro.clone(),
-            endpoint: config.custom_host.clone().unwrap_or_default(),
+            ssh_target_id: config.ssh_target_id.clone(),
+            endpoint,
             error: Some(error),
             hint,
         };
@@ -290,6 +349,16 @@ impl DockerClientManager {
 
     pub async fn connect(&self, config: DockerConnectionConfig) -> DockerEngineStatus {
         self.connect_internal(config, false).await
+    }
+
+    pub async fn reconnect(&self) -> DockerEngineStatus {
+        let config = self
+            .last_config
+            .read()
+            .await
+            .clone()
+            .unwrap_or_else(|| load_settings().connection);
+        self.connect(config).await
     }
 
     fn connect_internal(
@@ -311,6 +380,7 @@ impl DockerClientManager {
                     ),
                     ConnectionMode::Windows => "Connecting · Windows".to_string(),
                     ConnectionMode::Unix => "Connecting · Linux".to_string(),
+                    ConnectionMode::Ssh => format!("Connecting · SSH {}", Self::resolve_ssh_label(&config)),
                     ConnectionMode::Custom => "Connecting · Custom".to_string(),
                     _ => "Connecting...".to_string(),
                 };
@@ -367,13 +437,110 @@ impl DockerClientManager {
                         .await
                     }
                 }
+                ConnectionMode::Ssh => {
+                    let saved_target = config.ssh_target_id.as_deref().and_then(|id| {
+                        load_settings().ssh_targets.into_iter().find(|t| t.id == id)
+                    });
+                    if let Some(target) = saved_target {
+                        let auth_method = config.ssh_auth_method.unwrap_or(target.auth_method);
+                        let password = config
+                            .ssh_password
+                            .clone()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| ssh_secrets::get_password(&target.id));
+                        if auth_method == SshAuthMethod::Password && password.is_none() {
+                            self.set_disconnected(
+                                &config,
+                                "No password stored for this SSH target.".to_string(),
+                                Some("Enter the SSH password in Settings → Remote SSH Targets to connect.".to_string()),
+                            )
+                            .await
+                        } else {
+                            let identity = config.ssh_identity_file.clone().or(target.identity_file);
+                            let remote_sock = config.ssh_remote_socket.clone().or(target.remote_socket);
+                            self.try_ssh(
+                                &config,
+                                &target.url,
+                                auth_method,
+                                identity.as_deref(),
+                                password,
+                                remote_sock.as_deref(),
+                                Some(&target.name),
+                                gen,
+                                is_bg,
+                            )
+                            .await
+                        }
+                    } else if config.ssh_target_id.is_some()
+                        && config
+                            .ssh_host
+                            .as_deref()
+                            .map(str::trim)
+                            .unwrap_or("")
+                            .is_empty()
+                    {
+                        self.set_disconnected(
+                            &config,
+                            "Selected SSH target no longer exists.".to_string(),
+                            Some("Add or select an SSH target in Settings.".to_string()),
+                        )
+                        .await
+                    } else {
+                        let ssh_url = config.ssh_host.as_deref().unwrap_or("").trim();
+                        if ssh_url.is_empty() {
+                            self.set_disconnected(
+                                &config,
+                                "No SSH host configured.".to_string(),
+                                Some("Configure an ssh:// target in Settings.".to_string()),
+                            )
+                            .await
+                        } else {
+                            let auth_method = config.ssh_auth_method.unwrap_or(SshAuthMethod::Key);
+                            let password = config.ssh_password.clone().filter(|s| !s.is_empty());
+                            if auth_method == SshAuthMethod::Password && password.is_none() {
+                                self.set_disconnected(
+                                    &config,
+                                    "Password is required for password authentication.".to_string(),
+                                    Some("Enter your SSH password in Settings.".to_string()),
+                                )
+                                .await
+                            } else {
+                                self.try_ssh(
+                                    &config,
+                                    ssh_url,
+                                    auth_method,
+                                    config.ssh_identity_file.as_deref(),
+                                    password,
+                                    config.ssh_remote_socket.as_deref(),
+                                    None,
+                                    gen,
+                                    is_bg,
+                                )
+                                .await
+                            }
+                        }
+                    }
+                }
                 ConnectionMode::Custom => {
                     let host = config.custom_host.as_deref().unwrap_or("").trim();
                     if host.is_empty() {
                         self.set_disconnected(
                             &config,
                             "Custom Docker host is empty.".to_string(),
-                            Some("Enter a valid tcp://, npipe://, or unix:// endpoint in Settings.".to_string()),
+                            Some("Enter a valid ssh://, tcp://, npipe://, or unix:// endpoint in Settings.".to_string()),
+                        )
+                        .await
+                    } else if is_ssh_url(host) {
+                        self.try_ssh(
+                            &config,
+                            host,
+                            config.ssh_auth_method.unwrap_or(SshAuthMethod::Key),
+                            config.ssh_identity_file.as_deref(),
+                            config.ssh_password.clone().filter(|s| !s.is_empty()),
+                            config.ssh_remote_socket.as_deref(),
+                            None,
+                            gen,
+                            is_bg,
                         )
                         .await
                     } else {
@@ -495,6 +662,7 @@ impl DockerClientManager {
                         ResolvedTarget::Unix
                     },
                     wsl_distro: None,
+                    ssh_target_id: None,
                     endpoint: socket_path.to_string(),
                     error: None,
                     hint: None,
@@ -525,6 +693,7 @@ impl DockerClientManager {
                     mode: config.mode,
                     resolved_target: ResolvedTarget::None,
                     wsl_distro: None,
+                    ssh_target_id: None,
                     endpoint: socket_path.to_string(),
                     error: Some(message),
                     hint: Some(hint),
@@ -562,6 +731,7 @@ impl DockerClientManager {
             mode: config.mode,
             resolved_target: ResolvedTarget::Unix,
             wsl_distro: None,
+            ssh_target_id: None,
             endpoint: format!("unix://{socket_path}"),
             error: None,
             hint: None,
@@ -581,7 +751,24 @@ impl DockerClientManager {
         if config.mode == ConnectionMode::Auto {
             if let Ok(docker_host) = std::env::var("DOCKER_HOST") {
                 let trimmed = docker_host.trim();
-                if trimmed.starts_with("tcp://")
+                if is_ssh_url(trimmed) {
+                    let res = self
+                        .try_ssh(
+                            config,
+                            trimmed,
+                            SshAuthMethod::Key,
+                            None,
+                            None,
+                            None,
+                            None,
+                            gen,
+                            false,
+                        )
+                        .await;
+                    if res.connected || gen != self.connect_generation.load(Ordering::SeqCst) {
+                        return res;
+                    }
+                } else if trimmed.starts_with("tcp://")
                     || trimmed.starts_with("http://")
                     || trimmed.starts_with("https://")
                 {
@@ -655,6 +842,7 @@ impl DockerClientManager {
                     mode: config.mode,
                     resolved_target: ResolvedTarget::None,
                     wsl_distro: Some(distro.to_string()),
+                    ssh_target_id: None,
                     endpoint: format!("wsl://{distro}/var/run/docker.sock"),
                     error: Some(e),
                     hint: None,
@@ -705,6 +893,7 @@ impl DockerClientManager {
                 mode: config.mode,
                 resolved_target: ResolvedTarget::Wsl,
                 wsl_distro: Some(distro.to_string()),
+                ssh_target_id: None,
                 endpoint: format!("wsl://{distro}/var/run/docker.sock"),
                 error: None,
                 hint: None,
@@ -730,6 +919,7 @@ impl DockerClientManager {
                 mode: config.mode,
                 resolved_target: ResolvedTarget::None,
                 wsl_distro: Some(distro.to_string()),
+                ssh_target_id: None,
                 endpoint: format!("wsl://{distro}/var/run/docker.sock"),
                 error: Some(last_err),
                 hint: Some(hint),
@@ -761,6 +951,7 @@ impl DockerClientManager {
                     mode: config.mode,
                     resolved_target: ResolvedTarget::Custom,
                     wsl_distro: None,
+                    ssh_target_id: None,
                     endpoint: custom_host.to_string(),
                     error: None,
                     hint: None,
@@ -779,6 +970,147 @@ impl DockerClientManager {
                     )),
                 )
                 .await
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn try_ssh(
+        &self,
+        config: &DockerConnectionConfig,
+        ssh_url: &str,
+        auth_method: SshAuthMethod,
+        identity_file: Option<&str>,
+        password: Option<String>,
+        remote_socket: Option<&str>,
+        display_name: Option<&str>,
+        gen: u64,
+        is_bg: bool,
+    ) -> DockerEngineStatus {
+        let parsed = match parse_ssh_url(ssh_url, identity_file, remote_socket) {
+            Ok(s) => s,
+            Err(err) => {
+                return self
+                    .set_disconnected(
+                        config,
+                        err,
+                        Some("Use ssh://[user@]host[:port][/var/run/docker.sock] format.".to_string()),
+                    )
+                    .await;
+            }
+        };
+        let spec = parsed.with_auth(auth_method, password);
+
+        let label = display_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| spec.display_label());
+
+        if !is_bg && gen == self.connect_generation.load(Ordering::SeqCst) {
+            self.emit_connecting(config, &format!("SSH · {label} (Tunneling...)"))
+                .await;
+        }
+
+        let mut bridge = match SshDockerBridge::start_tunnel(
+            spec.clone(),
+            if is_bg { 8000 } else { 15000 },
+        )
+        .await
+        {
+            Ok(b) => b,
+            Err(err) => {
+                if gen != self.connect_generation.load(Ordering::SeqCst) {
+                    return self.get_status().await;
+                }
+                let hint = ssh_error_hint(&spec, &err, false);
+                return self.set_disconnected(config, err, Some(hint)).await;
+            }
+        };
+
+        if gen != self.connect_generation.load(Ordering::SeqCst) {
+            bridge.close().await;
+            return self.get_status().await;
+        }
+
+        let ping_port = |port: u16| async move {
+            let url = format!("http://127.0.0.1:{port}");
+            let client = Docker::connect_with_http(&url, 120, API_DEFAULT_VERSION)
+                .map_err(|e| e.to_string())?;
+            let mut last_err = String::from("Docker daemon did not respond to ping");
+            for attempt in 0..2 {
+                if gen != self.connect_generation.load(Ordering::SeqCst) {
+                    return Err("__STALE__".to_string());
+                }
+                match tokio::time::timeout(Duration::from_secs(5), client.ping()).await {
+                    Ok(Ok(_)) => return Ok(client),
+                    Ok(Err(e)) => last_err = e.to_string(),
+                    Err(_) => last_err = "Docker Engine ping timed out over SSH tunnel.".to_string(),
+                }
+                if attempt == 0 {
+                    sleep(Duration::from_millis(300)).await;
+                }
+            }
+            Err(last_err)
+        };
+
+        let mut ping_res = ping_port(bridge.port()).await;
+        if ping_res.is_err() && gen == self.connect_generation.load(Ordering::SeqCst) {
+            let stderr = bridge.recent_stderr().await;
+            if is_forwarding_prohibited(&stderr) {
+                bridge.close().await;
+                match SshDockerBridge::start_dial_stdio_fallback(spec.clone()).await {
+                    Ok(fallback) => {
+                        bridge = fallback;
+                        ping_res = ping_port(bridge.port()).await;
+                    }
+                    Err(fallback_err) => {
+                        let hint = ssh_error_hint(&spec, &fallback_err, true);
+                        return self.set_disconnected(config, fallback_err, Some(hint)).await;
+                    }
+                }
+            }
+        }
+
+        match ping_res {
+            Ok(client) => {
+                if gen != self.connect_generation.load(Ordering::SeqCst) {
+                    bridge.close().await;
+                    return self.get_status().await;
+                }
+                *self.ssh_bridge.lock().await = Some(bridge);
+                *self.docker.write().await = Some(client.clone());
+                self.reconnect_attempt.store(0, Ordering::Relaxed);
+                let next = DockerEngineStatus {
+                    connected: true,
+                    connecting: Some(false),
+                    target_label: format!("SSH · {label}"),
+                    mode: config.mode,
+                    resolved_target: ResolvedTarget::Ssh,
+                    wsl_distro: None,
+                    ssh_target_id: config.ssh_target_id.clone(),
+                    endpoint: spec.canonical_url(),
+                    error: None,
+                    hint: None,
+                };
+                *self.status.write().await = next.clone();
+                self.start_event_watcher(client, gen).await;
+                let _ = self.status_tx.send(next.clone());
+                next
+            }
+            Err(err) => {
+                let stderr = bridge.recent_stderr().await;
+                bridge.close().await;
+                if gen != self.connect_generation.load(Ordering::SeqCst) || err == "__STALE__" {
+                    return self.get_status().await;
+                }
+                let combined = if stderr.trim().is_empty() {
+                    err
+                } else {
+                    format!("{err} ({})", stderr.trim())
+                };
+                let hint = ssh_error_hint(&spec, &combined, true);
+                self.set_disconnected(config, combined, Some(hint)).await
             }
         }
     }
@@ -859,7 +1191,8 @@ impl DockerClientManager {
                         .unwrap_or(DockerConnectionConfig {
                             mode: st.mode,
                             wsl_distro: st.wsl_distro,
-                            custom_host: None,
+                            ssh_target_id: st.ssh_target_id,
+                            ..Default::default()
                         });
                     mgr.set_disconnected(
                         &cfg,
@@ -880,6 +1213,9 @@ impl DockerClientManager {
             handle.abort();
         }
         if let Some(bridge) = self.wsl_bridge.lock().await.take() {
+            bridge.close().await;
+        }
+        if let Some(bridge) = self.ssh_bridge.lock().await.take() {
             bridge.close().await;
         }
         *self.docker.write().await = None;

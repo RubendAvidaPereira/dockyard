@@ -1,6 +1,8 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::engine::{DockerConnectionConfig, DockerConnectionConfigPatch};
+use crate::engine::{DockerConnectionConfig, DockerConnectionConfigPatch, SshEngineTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -11,6 +13,14 @@ pub enum ThemeMode {
     System,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_approval_timeout_secs() -> u64 {
+    120
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpSettings {
@@ -18,6 +28,12 @@ pub struct McpSettings {
     pub port: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_token: Option<String>,
+    #[serde(default = "default_true")]
+    pub safe_mode: bool,
+    #[serde(default = "default_true")]
+    pub redact_secrets: bool,
+    #[serde(default = "default_approval_timeout_secs")]
+    pub approval_timeout_secs: u64,
 }
 
 impl Default for McpSettings {
@@ -26,6 +42,9 @@ impl Default for McpSettings {
             enabled: true,
             port: 47832,
             auth_token: None,
+            safe_mode: true,
+            redact_secrets: true,
+            approval_timeout_secs: 120,
         }
     }
 }
@@ -36,6 +55,9 @@ pub struct McpSettingsPatch {
     pub enabled: Option<bool>,
     pub port: Option<u16>,
     pub auth_token: Option<String>,
+    pub safe_mode: Option<bool>,
+    pub redact_secrets: Option<bool>,
+    pub approval_timeout_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +68,9 @@ pub struct McpServerStatus {
     pub port: u16,
     pub url: String,
     pub auth_enabled: bool,
+    pub safe_mode: bool,
+    pub redact_secrets: bool,
+    pub pending_approvals: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -54,6 +79,8 @@ pub struct McpServerStatus {
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub connection: DockerConnectionConfig,
+    #[serde(default)]
+    pub ssh_targets: Vec<SshEngineTarget>,
     pub theme: ThemeMode,
     pub log_buffer_limit: u32,
     pub mcp: McpSettings,
@@ -67,12 +94,21 @@ pub struct AppSettings {
     pub volume_helper_image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_check_updates: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_check_engine_updates: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_update_engine: Option<bool>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub dismissed_engine_versions: HashMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redact_secrets_in_ui: Option<bool>,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
             connection: DockerConnectionConfig::default(),
+            ssh_targets: Vec::new(),
             theme: ThemeMode::Dark,
             log_buffer_limit: 2000,
             mcp: McpSettings::default(),
@@ -82,6 +118,10 @@ impl Default for AppSettings {
             tray_notifications: Some(true),
             volume_helper_image: Some("auto".to_string()),
             auto_check_updates: Some(true),
+            auto_check_engine_updates: Some(true),
+            auto_update_engine: Some(false),
+            dismissed_engine_versions: HashMap::new(),
+            redact_secrets_in_ui: Some(true),
         }
     }
 }
@@ -90,6 +130,7 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase")]
 pub struct AppSettingsPatch {
     pub connection: Option<DockerConnectionConfigPatch>,
+    pub ssh_targets: Option<Vec<SshEngineTarget>>,
     pub theme: Option<ThemeMode>,
     pub log_buffer_limit: Option<u32>,
     pub mcp: Option<McpSettingsPatch>,
@@ -99,6 +140,10 @@ pub struct AppSettingsPatch {
     pub tray_notifications: Option<bool>,
     pub volume_helper_image: Option<String>,
     pub auto_check_updates: Option<bool>,
+    pub auto_check_engine_updates: Option<bool>,
+    pub auto_update_engine: Option<bool>,
+    pub dismissed_engine_versions: Option<HashMap<String, String>>,
+    pub redact_secrets_in_ui: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

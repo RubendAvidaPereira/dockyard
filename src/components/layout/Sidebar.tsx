@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
+  Server,
   Settings,
   TerminalSquare
 } from 'lucide-react'
@@ -48,6 +49,21 @@ export const Sidebar: React.FC = () => {
       id: 'dashboard',
       label: 'Dashboard',
       icon: <LayoutDashboard className="w-4 h-4" />
+    },
+    {
+      id: 'hosts',
+      label: 'Hosts',
+      icon: <Server className="w-4 h-4" />,
+      badge: connected
+        ? engineStatus?.resolvedTarget === 'ssh'
+          ? 'SSH'
+          : engineStatus?.resolvedTarget === 'wsl'
+            ? 'WSL'
+            : engineStatus?.resolvedTarget === 'custom'
+              ? 'Custom'
+              : 'Local'
+        : 'Offline',
+      badgeAccent: connected
     },
     {
       id: 'containers',

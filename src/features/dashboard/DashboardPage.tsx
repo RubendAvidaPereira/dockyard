@@ -1,6 +1,7 @@
 import React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUpCircle,
   Blocks,
   Box,
   Cpu,
@@ -25,6 +26,7 @@ import {
   useVolumes
 } from '@/hooks/useDockerQueries'
 import { useEngineStatsHistory } from '@/hooks/useEngineStatsHistory'
+import { useEngineUpdater } from '@/hooks/useEngineUpdater'
 import { formatBytes } from '@/utils/format'
 import { Badge, Button } from '@/components/ui'
 import { LiveTelemetryCharts } from '@/features/dashboard/components/LiveTelemetryCharts'
@@ -45,6 +47,12 @@ export const Dashboard: React.FC = () => {
   const { data: volumes = [] } = useVolumes(connected)
   const { data: networks = [] } = useNetworks(connected)
   const { data: mcpStatus } = useMcpStatus()
+  const {
+    isBusy: engineUpdateBusy,
+    shouldShowBadge: engineUpdateBadge,
+    targetVersion: engineTargetVersion,
+    setModalOpen: setEngineUpdateModalOpen
+  } = useEngineUpdater()
 
   const runningContainers = containers.filter((c) => c.state === 'running')
   const pausedContainers = containers.filter((c) => c.state === 'paused')
@@ -94,6 +102,30 @@ export const Dashboard: React.FC = () => {
             </Badge>
             {mcpStatus?.running && (
               <Badge variant="accent">MCP :{mcpStatus.port}</Badge>
+            )}
+            {(engineUpdateBusy || engineUpdateBadge) && (
+              <button
+                type="button"
+                onClick={() => setEngineUpdateModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent-soft text-accent border border-accent/35 hover:bg-accent/20 transition-colors"
+                title={
+                  engineUpdateBusy
+                    ? 'Docker Engine update in progress'
+                    : `Docker Engine v${engineTargetVersion} available`
+                }
+              >
+                {engineUpdateBusy ? (
+                  <>
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <span>Updating Engine...</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowUpCircle className="w-3 h-3" />
+                    <span>Engine v{engineTargetVersion} available</span>
+                  </>
+                )}
+              </button>
             )}
           </div>
           <p className="text-xs text-secondary">

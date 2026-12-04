@@ -1,5 +1,7 @@
 pub const ENGINE_EVENT: &str = "engine:event";
 pub const ENGINE_STATUS_CHANGED: &str = "engine:status-changed";
+pub const ENGINE_UPDATE_OUTPUT: &str = "engine-update:output";
+pub const ENGINE_UPDATE_STATUS: &str = "engine-update:status";
 
 pub const LOGS_DATA: &str = "logs:data";
 pub const LOGS_END: &str = "logs:end";
@@ -21,3 +23,5 @@ pub const STACKS_OP_STATUS: &str = "stacks:op-status";
 pub const WINDOW_NAVIGATE: &str = "window:navigate";
 pub const SETTINGS_CHANGED: &str = "settings:changed";
 pub const UPDATER_PROGRESS: &str = "updater:progress";
+pub const MCP_APPROVAL_REQUESTED: &str = "mcp:approval-requested";
+pub const MCP_APPROVAL_RESOLVED: &str = "mcp:approval-resolved";

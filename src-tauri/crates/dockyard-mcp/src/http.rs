@@ -13,16 +13,21 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, broadcast};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use dockyard_core::config::settings::DEFAULT_MCP_PORT;
 use dockyard_core::infrastructure::docker_client::DockerClientManager;
+use dockyard_core::services::engine_updater::EngineUpdateRuntime;
 use dockyard_core::services::stacks::StackRuntime;
 use dockyard_core::services::volume_fs::VolumeHelperPool;
+use dockyard_domain::{
+    McpApprovalRequest, McpApprovalResolution, McpServerStatus, McpSettings,
+};
+
+use crate::approval::{McpApprovalBroker, McpApprovalEvent, McpSafetyContext};
 use crate::server::HarborMcpServer;
-use dockyard_core::config::settings::DEFAULT_MCP_PORT;
-use dockyard_domain::{McpServerStatus, McpSettings};
 
 struct RunningHttp {
     cancel: CancellationToken,
@@ -34,6 +39,9 @@ pub struct HarborMcpHttpServer {
     docker: DockerClientManager,
     volume_pool: VolumeHelperPool,
     stacks: StackRuntime,
+    engine_updater: EngineUpdateRuntime,
+    broker: McpApprovalBroker,
+    safety: McpSafetyContext,
     state: Arc<Mutex<HttpState>>,
 }
 
@@ -67,25 +75,51 @@ impl HarborMcpHttpServer {
         docker: DockerClientManager,
         volume_pool: VolumeHelperPool,
         stacks: StackRuntime,
+        engine_updater: EngineUpdateRuntime,
     ) -> Self {
+        let initial_settings = McpSettings {
+            enabled: false,
+            port: DEFAULT_MCP_PORT,
+            auth_token: None,
+            ..McpSettings::default()
+        };
+        let broker = McpApprovalBroker::new();
+        let safety = McpSafetyContext::for_http(&initial_settings, broker.clone());
         Self {
             docker,
             volume_pool,
             stacks,
+            engine_updater,
+            broker,
+            safety,
             state: Arc::new(Mutex::new(HttpState {
-                settings: McpSettings {
-                    enabled: false,
-                    port: DEFAULT_MCP_PORT,
-                    auth_token: None,
-                },
+                settings: initial_settings,
                 running: None,
                 last_error: None,
             })),
         }
     }
 
+    pub fn subscribe_approvals(&self) -> broadcast::Receiver<McpApprovalEvent> {
+        self.broker.subscribe()
+    }
+
+    pub async fn list_pending_approvals(&self) -> Vec<McpApprovalRequest> {
+        self.broker.list_pending().await
+    }
+
+    pub async fn resolve_approval(
+        &self,
+        id: &str,
+        approved: bool,
+        reason: Option<String>,
+    ) -> Result<McpApprovalResolution, String> {
+        self.broker.resolve(id, approved, reason).await
+    }
+
     pub async fn get_status(&self) -> McpServerStatus {
         let guard = self.state.lock().await;
+        let pending_approvals = self.broker.pending_count().await;
         McpServerStatus {
             running: guard.running.is_some(),
             enabled: guard.settings.enabled,
@@ -97,11 +131,16 @@ impl HarborMcpHttpServer {
                 .as_ref()
                 .map(|t| !t.is_empty())
                 .unwrap_or(false),
+            safe_mode: guard.settings.safe_mode,
+            redact_secrets: guard.settings.redact_secrets,
+            pending_approvals,
             error: guard.last_error.clone(),
         }
     }
 
     pub async fn apply_settings(&self, settings: McpSettings) -> McpServerStatus {
+        self.safety.update_config(&settings).await;
+
         let needs_restart = {
             let guard = self.state.lock().await;
             guard.running.is_some()
@@ -157,12 +196,22 @@ impl HarborMcpHttpServer {
         let docker = self.docker.clone();
         let pool = self.volume_pool.clone();
         let stacks = self.stacks.clone();
+        let engine_updater = self.engine_updater.clone();
+        let safety = self.safety.clone();
 
         let mut cfg = StreamableHttpServerConfig::default();
         cfg.cancellation_token = cancel_clone.clone();
 
         let mcp_service = StreamableHttpService::new(
-            move || Ok(HarborMcpServer::new(docker.clone(), pool.clone(), stacks.clone())),
+            move || {
+                Ok(HarborMcpServer::new(
+                    docker.clone(),
+                    pool.clone(),
+                    stacks.clone(),
+                    engine_updater.clone(),
+                    safety.clone(),
+                ))
+            },
             LocalSessionManager::default().into(),
             cfg,
         );
@@ -207,6 +256,7 @@ impl HarborMcpHttpServer {
     }
 
     pub async fn stop(&self) {
+        self.broker.cancel_all().await;
         let running = self.state.lock().await.running.take();
         if let Some(r) = running {
             r.cancel.cancel();

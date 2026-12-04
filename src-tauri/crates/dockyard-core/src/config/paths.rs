@@ -3,6 +3,9 @@ use std::sync::RwLock;
 
 static OVERRIDE_USER_DATA_DIR: RwLock<Option<PathBuf>> = RwLock::new(None);
 
+#[cfg(test)]
+pub static USER_DATA_DIR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn set_user_data_dir(dir: PathBuf) {
     if let Ok(mut guard) = OVERRIDE_USER_DATA_DIR.write() {
         *guard = Some(dir);

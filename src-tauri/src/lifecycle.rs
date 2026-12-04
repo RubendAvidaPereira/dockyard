@@ -4,9 +4,10 @@ use tokio::sync::broadcast;
 
 use dockyard_core::config::settings::{load_settings, save_settings};
 use dockyard_domain::{
-    AppSettingsPatch, ConnectionMode, DockerConnectionConfigPatch, StackOpStatusEvent,
-    StackOutputChunk,
+    AppSettingsPatch, ConnectionMode, DockerConnectionConfigPatch, EngineUpdateStage,
+    StackOpStatusEvent, StackOutputChunk,
 };
+use dockyard_mcp::approval::McpApprovalEvent;
 
 use crate::events;
 use crate::platform::startup::apply_launch_at_startup;
@@ -90,6 +91,7 @@ pub fn setup_app(
                                     mode: None,
                                     wsl_distro: Some(distro.clone()),
                                     custom_host: None,
+                                    ..Default::default()
                                 }),
                                 ..Default::default()
                             });
@@ -137,6 +139,76 @@ pub fn setup_app(
     tauri::async_runtime::spawn(async move {
         while let Ok(evt) = stack_status_rx.recv().await {
             let _ = app_sstat.emit(events::STACKS_OP_STATUS, evt);
+        }
+    });
+
+    // Forward Docker Engine Update output & status events
+    let mut engine_update_out_rx = app_state.engine_updater.subscribe_output();
+    let app_eu_out = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(chunk) = engine_update_out_rx.recv().await {
+            let _ = app_eu_out.emit(events::ENGINE_UPDATE_OUTPUT, chunk);
+        }
+    });
+    let mut engine_update_status_rx = app_state.engine_updater.subscribe_status();
+    let app_eu_stat = handle.clone();
+    let state_eu_stat = app_state.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(evt) = engine_update_status_rx.recv().await {
+            let stage = evt.stage;
+            let body = match stage {
+                EngineUpdateStage::Completed => {
+                    if let (Some(prev), Some(next)) = (&evt.previous_version, &evt.new_version) {
+                        Some(format!("Updated v{prev} → v{next}"))
+                    } else {
+                        Some(
+                            evt.message
+                                .clone()
+                                .unwrap_or_else(|| "Docker Engine updated successfully.".to_string()),
+                        )
+                    }
+                }
+                EngineUpdateStage::Failed => Some(
+                    evt.error
+                        .clone()
+                        .unwrap_or_else(|| "Check Dockyard for details.".to_string()),
+                ),
+                _ => None,
+            };
+            let _ = app_eu_stat.emit(events::ENGINE_UPDATE_STATUS, evt);
+            if matches!(
+                stage,
+                EngineUpdateStage::Completed | EngineUpdateStage::Failed
+            ) {
+                refresh_tray_menu(&app_eu_stat, &state_eu_stat).await;
+                if let Some(msg) = body {
+                    let title = if stage == EngineUpdateStage::Completed {
+                        "Docker Engine Updated"
+                    } else {
+                        "Docker Engine Update Failed"
+                    };
+                    notify_tray(&app_eu_stat, title, &msg);
+                }
+            }
+        }
+    });
+
+    // Forward MCP Safe Mode approval events
+    let mut mcp_rx = app_state.mcp.subscribe_approvals();
+    let app_mcp = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(evt) = mcp_rx.recv().await {
+            match evt {
+                McpApprovalEvent::Requested(req) => {
+                    let body = format!("{} — {}", req.tool_name, req.summary);
+                    let _ = app_mcp.emit(events::MCP_APPROVAL_REQUESTED, req);
+                    show_main_window(&app_mcp);
+                    notify_tray(&app_mcp, "MCP Approval Required", &body);
+                }
+                McpApprovalEvent::Resolved(res) => {
+                    let _ = app_mcp.emit(events::MCP_APPROVAL_RESOLVED, res);
+                }
+            }
         }
     });
 

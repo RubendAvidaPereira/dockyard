@@ -1,8 +1,8 @@
 import React, { useState } from 'react'
-import { Monitor, RefreshCw, ServerCrash, Settings, TerminalSquare } from 'lucide-react'
-import type { DockerEngineStatus } from '@/domain/types'
+import { Monitor, RefreshCw, Server, ServerCrash, Settings, TerminalSquare } from 'lucide-react'
+import type { DockerConnectionConfig, DockerEngineStatus } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
-import { usePlatformInfo, useWslDistros } from '@/hooks/useDockerQueries'
+import { usePlatformInfo, useSettings, useWslDistros } from '@/hooks/useDockerQueries'
 import { Button } from '@/components/ui'
 
 interface OfflineStateProps {
@@ -11,20 +11,19 @@ interface OfflineStateProps {
 }
 
 export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) => {
-  const { setActiveNav } = useAppStore()
+  const { setActiveNav, openHostTerminal } = useAppStore()
   const { data: platform } = usePlatformInfo()
   const isLinux = platform?.os === 'linux'
   const supportsWsl = platform?.supportsWsl ?? !isLinux
   const { data: wslDistros = [] } = useWslDistros(supportsWsl)
+  const { data: settings } = useSettings()
+  const sshTargets = settings?.sshTargets ?? []
   const [busy, setBusy] = useState(false)
 
-  const handleQuickSwitch = async (
-    mode: 'windows' | 'wsl' | 'unix',
-    wslDistro?: string
-  ): Promise<void> => {
+  const handleQuickSwitch = async (config: DockerConnectionConfig): Promise<void> => {
     setBusy(true)
     try {
-      await window.harbor.switchEngine({ mode, wslDistro })
+      await window.harbor.switchEngine(config)
       onRetry()
     } finally {
       setBusy(false)
@@ -73,9 +72,11 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
 
         {isConnecting ? (
           <p className="text-sm text-primary/90 bg-elevated/60 border border-border rounded-lg p-3 mb-4">
-            {isLinux
-              ? 'Starting Docker connection...'
-              : 'Starting Docker connection (waking WSL2 if needed)...'}
+            {status?.mode === 'ssh'
+              ? 'Establishing SSH tunnel to remote Docker Engine...'
+              : isLinux
+                ? 'Starting Docker connection...'
+                : 'Starting Docker connection (waking WSL2 if needed)...'}
           </p>
         ) : (
           <>
@@ -104,12 +105,22 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
           </Button>
           <Button
             variant="secondary"
-            onClick={() => handleQuickSwitch(isLinux ? 'unix' : 'windows')}
+            onClick={() => handleQuickSwitch({ mode: isLinux ? 'unix' : 'windows' })}
             disabled={busy}
           >
             <Monitor className="w-3.5 h-3.5" />
             {isLinux ? 'Try Local Socket' : 'Try Windows Pipe'}
           </Button>
+          {!isConnecting && status?.mode === 'ssh' && status?.sshTargetId && (
+            <Button
+              variant="secondary"
+              onClick={() => openHostTerminal(`ssh:${status.sshTargetId}`)}
+              disabled={busy}
+            >
+              <TerminalSquare className="w-3.5 h-3.5" />
+              Open SSH Terminal
+            </Button>
+          )}
           <Button variant="ghost" onClick={() => setActiveNav('settings')}>
             <Settings className="w-3.5 h-3.5" />
             Engine Settings
@@ -126,7 +137,7 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
                   size="sm"
                   variant="secondary"
                   disabled={busy}
-                  onClick={() => handleQuickSwitch('wsl', d.name)}
+                  onClick={() => handleQuickSwitch({ mode: 'wsl', wslDistro: d.name })}
                 >
                   <TerminalSquare className="w-3.5 h-3.5 text-accent" />
                   {d.name}
@@ -141,6 +152,35 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
                         ? '(ready)'
                         : '(no socket)'}
                   </span>
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {sshTargets.length > 0 && (
+          <div className="pt-3 mt-3 border-t border-border">
+            <p className="text-xs text-secondary mb-2">Saved Remote SSH Targets:</p>
+            <div className="flex flex-wrap gap-2">
+              {sshTargets.map((t) => (
+                <Button
+                  key={t.id}
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    handleQuickSwitch({
+                      mode: 'ssh',
+                      sshTargetId: t.id,
+                      sshHost: t.url,
+                      sshAuthMethod: t.authMethod ?? 'key',
+                      sshIdentityFile: t.identityFile,
+                      sshRemoteSocket: t.remoteSocket
+                    })
+                  }
+                >
+                  <Server className="w-3.5 h-3.5 text-accent" />
+                  {t.name}
                 </Button>
               ))}
             </div>

@@ -13,9 +13,10 @@ use crate::services::containers::{
 };
 use crate::infrastructure::stacks_store::{StacksStore, StoredStack};
 use dockyard_domain::{
-    ContainerState, ContainerSummary, CreateStackRequest, DeleteStackRequest, StackAction,
-    StackDownOptions, StackFilesContent, StackOpStatusEvent, StackOutputBuffer, StackOutputChunk,
-    StackServiceSummary, StackStatus, StackSummary, StackUpOptions, UpdateStackRequest,
+    ContainerState, ContainerSummary, CreateStackRequest, DeleteStackRequest, ResolvedTarget,
+    StackAction, StackDownOptions, StackFilesContent, StackOpStatusEvent, StackOutputBuffer,
+    StackOutputChunk, StackServiceSummary, StackStatus, StackSummary, StackUpOptions,
+    UpdateStackRequest,
 };
 
 const MAX_OUTPUT_CHARS: usize = 64 * 1024;
@@ -305,6 +306,7 @@ impl StackRuntime {
         }
 
         let target = mgr.get_status().await;
+        let ssh_tunnel_host = mgr.active_ssh_tunnel_url().await;
         let output_buffers = self.output_buffers.clone();
         let output_tx = self.output_tx.clone();
         let stack_id_owned = stack_id.to_string();
@@ -317,6 +319,7 @@ impl StackRuntime {
             working_dir,
             env_file_path,
             &subcommand_args,
+            ssh_tunnel_host.as_deref(),
             |stream, text| {
                 let chunk = StackOutputChunk {
                     stack_id: stack_id_owned.clone(),
@@ -652,7 +655,7 @@ impl StackRuntime {
 
     pub async fn auto_launch_stacks(&self, mgr: &DockerClientManager) -> usize {
         let status = mgr.get_status().await;
-        if !status.connected {
+        if !status.connected || status.resolved_target == ResolvedTarget::Ssh {
             return 0;
         }
         let endpoint_key = if status.endpoint.is_empty() {

@@ -1,6 +1,8 @@
 export const TAURI_EVENTS = {
   ENGINE_EVENT: 'engine:event',
   ENGINE_STATUS_CHANGED: 'engine:status-changed',
+  ENGINE_UPDATE_OUTPUT: 'engine-update:output',
+  ENGINE_UPDATE_STATUS: 'engine-update:status',
   LOGS_DATA: 'logs:data',
   LOGS_END: 'logs:end',
   LOGS_MULTI_BATCH: 'logs:multi-batch',
@@ -14,5 +16,7 @@ export const TAURI_EVENTS = {
   STACKS_OP_STATUS: 'stacks:op-status',
   WINDOW_NAVIGATE: 'window:navigate',
   SETTINGS_CHANGED: 'settings:changed',
-  UPDATER_PROGRESS: 'updater:progress'
+  UPDATER_PROGRESS: 'updater:progress',
+  MCP_APPROVAL_REQUESTED: 'mcp:approval-requested',
+  MCP_APPROVAL_RESOLVED: 'mcp:approval-resolved'
 } as const

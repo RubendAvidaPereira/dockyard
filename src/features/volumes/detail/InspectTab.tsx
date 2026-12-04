@@ -1,9 +1,11 @@
-import React, { useState } from 'react'
-import { Copy, Search } from 'lucide-react'
+import React, { useMemo, useState } from 'react'
+import { Copy, Eye, EyeOff, Search, Shield } from 'lucide-react'
 import type { VolumeDetailInfo } from '@/domain/types'
+import { REDACTED_VALUE, redactJsonValue } from '@/domain/redaction'
 import { useAppStore } from '@/app/store/appStore'
+import { useSettings } from '@/hooks/useDockerQueries'
 import { formatBytes, formatIsoDate } from '@/utils/format'
-import { Button } from '@/components/ui'
+import { Badge, Button } from '@/components/ui'
 
 interface InspectTabProps {
   detail: VolumeDetailInfo
@@ -11,9 +13,19 @@ interface InspectTabProps {
 
 export const InspectTab: React.FC<InspectTabProps> = ({ detail }) => {
   const { addToast } = useAppStore()
+  const { data: settings } = useSettings()
+  const maskSecrets = settings?.redactSecretsInUi ?? true
   const [search, setSearch] = useState('')
+  const [revealSecrets, setRevealSecrets] = useState(false)
 
-  const jsonText = JSON.stringify(detail, null, 2)
+  const redactedOutcome = useMemo(
+    () => redactJsonValue(detail, REDACTED_VALUE),
+    [detail]
+  )
+  const shouldMask = maskSecrets && !revealSecrets && redactedOutcome.count > 0
+  const displayedDetail = shouldMask ? redactedOutcome.value : detail
+
+  const jsonText = JSON.stringify(displayedDetail, null, 2)
   const filteredJson = search.trim()
     ? jsonText
         .split('\n')
@@ -21,7 +33,7 @@ export const InspectTab: React.FC<InspectTabProps> = ({ detail }) => {
         .join('\n')
     : jsonText
 
-  const labels = Object.entries(detail.labels ?? {})
+  const labels = Object.entries(displayedDetail.labels ?? {})
 
   return (
     <div className="p-6 space-y-5 overflow-y-auto h-full">
@@ -71,27 +83,59 @@ export const InspectTab: React.FC<InspectTabProps> = ({ detail }) => {
       </div>
 
       <div className="rounded-xl bg-surface border border-border overflow-hidden">
-        <div className="px-4 py-2.5 bg-sidebar/60 border-b border-border flex items-center justify-between gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-secondary absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter JSON lines..."
-              className="pl-8 pr-3 py-1 text-xs rounded-lg bg-base border border-border text-primary placeholder:text-secondary focus:outline-none w-56"
-            />
+        <div className="px-4 py-2.5 bg-sidebar/60 border-b border-border flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-secondary absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter JSON lines..."
+                className="pl-8 pr-3 py-1 text-xs rounded-lg bg-base border border-border text-primary placeholder:text-secondary focus:outline-none w-56"
+              />
+            </div>
+            {shouldMask && (
+              <Badge variant="accent">
+                <Shield className="w-2.5 h-2.5" />
+                Secrets masked
+              </Badge>
+            )}
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={async () => {
-              await navigator.clipboard.writeText(jsonText)
-              addToast({ title: 'Volume JSON copied', variant: 'success' })
-            }}
-          >
-            <Copy className="w-3.5 h-3.5" />
-            Copy JSON
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {maskSecrets && redactedOutcome.count > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setRevealSecrets((v) => !v)}
+              >
+                {revealSecrets ? (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Mask secrets
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Reveal
+                  </>
+                )}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                await navigator.clipboard.writeText(jsonText)
+                addToast({
+                  title: shouldMask ? 'Redacted JSON copied' : 'Volume JSON copied',
+                  variant: 'success'
+                })
+              }}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Copy JSON
+            </Button>
+          </div>
         </div>
         <pre className="p-4 text-xs font-mono text-primary/90 overflow-x-auto max-h-[420px]">
           {filteredJson}

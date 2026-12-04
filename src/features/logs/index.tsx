@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import AnsiToHtml from 'ansi-to-html'
 import { ScrollText } from 'lucide-react'
+import { redactText } from '@/domain/redaction'
 import type {
   LogEntry,
   LogLevel,
@@ -119,6 +120,14 @@ export const Logs: React.FC = () => {
   const [timestampMode, setTimestampMode] = useState<TimestampMode>('local')
   const [follow, setFollow] = useState(true)
   const [paused, setPaused] = useState(false)
+  const [maskSecrets, setMaskSecrets] = useState(() => settings?.redactSecretsInUi ?? true)
+  const userToggledMaskRef = useRef(false)
+
+  useEffect(() => {
+    if (!userToggledMaskRef.current && settings?.redactSecretsInUi !== undefined) {
+      setMaskSecrets(settings.redactSecretsInUi)
+    }
+  }, [settings?.redactSecretsInUi])
 
   // Selection state (persisted per engine in localStorage)
   const engineKey = engineStatus?.endpoint || 'default'
@@ -627,19 +636,65 @@ export const Logs: React.FC = () => {
     })
   }, [])
 
+  const maskEntry = useCallback(
+    (e: LogEntry): LogEntry => {
+      if (!maskSecrets) return e
+      const msg = redactText(e.message).text
+      const plain = redactText(e.plainText).text
+      return msg === e.message && plain === e.plainText ? e : { ...e, message: msg, plainText: plain }
+    },
+    [maskSecrets]
+  )
+
+  const displayEntries = useMemo(
+    () => (maskSecrets ? filteredEntries.map(maskEntry) : filteredEntries),
+    [maskSecrets, filteredEntries, maskEntry]
+  )
+
+  const displayMatchesByEntryId = useMemo(() => {
+    if (!matchesByEntryId || !maskSecrets) return matchesByEntryId
+    const next = new Map<string, LogSearchMatch>()
+    for (const [id, m] of matchesByEntryId.entries()) {
+      next.set(id, {
+        entry: maskEntry(m.entry),
+        before: m.before.map(maskEntry),
+        after: m.after.map(maskEntry)
+      })
+    }
+    return next
+  }, [matchesByEntryId, maskSecrets, maskEntry])
+
+  const displayPinnedEntries = useMemo(
+    () => (maskSecrets ? Array.from(pinnedMap.values()).map(maskEntry) : Array.from(pinnedMap.values())),
+    [maskSecrets, pinnedMap, maskEntry]
+  )
+
+  const displaySummary = useMemo(() => {
+    if (!summary || !maskSecrets) return summary
+    return {
+      ...summary,
+      errorGroups: summary.errorGroups.map((g) => ({
+        ...g,
+        signature: redactText(g.signature).text,
+        sample: maskEntry(g.sample)
+      })),
+      recentErrors: summary.recentErrors.map(maskEntry)
+    }
+  }, [summary, maskSecrets, maskEntry])
+
   const handleCopyVisible = async (): Promise<void> => {
-    const text = filteredEntries
+    const text = displayEntries
       .map((e) => `${e.timestamp ?? ''} [${e.containerName}] ${e.plainText}`.trim())
       .join('\n')
     await navigator.clipboard.writeText(text)
-    addToast({ title: `Copied ${filteredEntries.length} log lines`, variant: 'success' })
+    addToast({ title: `Copied ${displayEntries.length} log lines`, variant: 'success' })
   }
 
   const handleDownload = (format: 'log' | 'jsonl'): void => {
     const content =
       format === 'jsonl'
-        ? filteredEntries.map((e) => JSON.stringify(e)).join('\n')
-        : filteredEntries
+        ? displayEntries.map((e) => JSON.stringify(e)).join('\n')
+        : displayEntries
             .map((e) => `${e.timestamp ?? ''} [${e.containerName}] ${e.plainText}`.trim())
             .join('\n')
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
@@ -653,10 +708,11 @@ export const Logs: React.FC = () => {
 
   const handleCopyLine = useCallback(
     (entry: LogEntry) => {
-      void navigator.clipboard.writeText(entry.plainText)
+      const text = maskSecrets ? redactText(entry.plainText).text : entry.plainText
+      void navigator.clipboard.writeText(text)
       addToast({ title: 'Line copied', variant: 'success' })
     },
-    [addToast]
+    [addToast, maskSecrets]
   )
 
   if (containers.length === 0) {
@@ -722,6 +778,11 @@ export const Logs: React.FC = () => {
         onToggleFollow={() => setFollow((f) => !f)}
         paused={paused}
         onTogglePaused={handleTogglePaused}
+        maskSecrets={maskSecrets}
+        onToggleMaskSecrets={() => {
+          userToggledMaskRef.current = true
+          setMaskSecrets((v) => !v)
+        }}
         onCopy={() => void handleCopyVisible()}
         onDownload={handleDownload}
         onClear={() => {
@@ -801,7 +862,7 @@ export const Logs: React.FC = () => {
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           {sparklineOpen && (
             <LogTimelineSparkline
-              entries={filteredEntries}
+              entries={displayEntries}
               onSelectEntryIndex={(idx) => {
                 setFollow(false)
                 setScrollToIndexRequest({ index: idx, nonce: Date.now() })
@@ -810,8 +871,8 @@ export const Logs: React.FC = () => {
           )}
 
           <LogViewport
-            entries={filteredEntries}
-            matchesByEntryId={matchesByEntryId}
+            entries={displayEntries}
+            matchesByEntryId={displayMatchesByEntryId}
             ansiConverter={ansiConverter}
             timestampMode={timestampMode}
             wrapLines={wrapLines}
@@ -843,7 +904,7 @@ export const Logs: React.FC = () => {
 
         {insightsOpen && (
           <LogErrorsDrawer
-            summary={summary}
+            summary={displaySummary}
             loading={summaryLoading}
             selectedCount={selectedIds.size}
             onRefresh={() => void refreshSummary()}
@@ -854,7 +915,7 @@ export const Logs: React.FC = () => {
                 void runSearch(sig)
               }
             }}
-            pinnedEntries={pinnedEntries}
+            pinnedEntries={displayPinnedEntries}
             onUnpin={handleTogglePin}
             onClose={() => setInsightsOpen(false)}
           />

@@ -11,9 +11,13 @@ import {
   Power,
   RefreshCw,
   Save,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
   TerminalSquare
 } from 'lucide-react'
-import type { ConnectionMode, ThemeMode } from '@/domain/types'
+import type { ConnectionMode, SshAuthMethod, ThemeMode } from '@/domain/types'
+import { validateSshTargetUrl } from '@/domain/sshTarget'
 import { useAppStore } from '@/app/store/appStore'
 import { useAppUpdater } from '@/hooks/useAppUpdater'
 import {
@@ -25,6 +29,8 @@ import {
 } from '@/hooks/useDockerQueries'
 import { Badge, Button } from '@/components/ui'
 import { DaemonConfigSection } from '@/features/settings/components/DaemonConfigSection'
+import { EngineUpdateSection } from '@/features/settings/components/EngineUpdateSection'
+import { SshTargetsSection } from '@/features/settings/components/SshTargetsSection'
 import { buildMcpConfigSnippet, buildMcpEndpointUrl } from '@/utils/mcpConfig'
 
 export const Settings: React.FC = () => {
@@ -44,12 +50,22 @@ export const Settings: React.FC = () => {
   const [mode, setMode] = useState<ConnectionMode>('auto')
   const [wslDistro, setWslDistro] = useState<string>('')
   const [customHost, setCustomHost] = useState<string>('')
+  const [sshTargetId, setSshTargetId] = useState<string>('')
+  const [sshHost, setSshHost] = useState<string>('')
+  const [sshAuthMethod, setSshAuthMethod] = useState<SshAuthMethod>('key')
+  const [sshPassword, setSshPassword] = useState<string>('')
+  const [sshIdentityFile, setSshIdentityFile] = useState<string>('')
+  const [sshRemoteSocket, setSshRemoteSocket] = useState<string>('')
   const [themeChoice, setThemeChoice] = useState<ThemeMode>('dark')
   const [logBufferLimit, setLogBufferLimit] = useState<number>(2000)
   const [mcpEnabled, setMcpEnabled] = useState<boolean>(true)
   const [mcpPort, setMcpPort] = useState<number>(47832)
   const [mcpAuthToken, setMcpAuthToken] = useState<string>('')
   const [showMcpToken, setShowMcpToken] = useState<boolean>(false)
+  const [mcpSafeMode, setMcpSafeMode] = useState<boolean>(true)
+  const [mcpRedactSecrets, setMcpRedactSecrets] = useState<boolean>(true)
+  const [mcpApprovalTimeoutSecs, setMcpApprovalTimeoutSecs] = useState<number>(120)
+  const [redactSecretsInUi, setRedactSecretsInUi] = useState<boolean>(true)
   const [launchAtStartup, setLaunchAtStartup] = useState<boolean>(false)
   const [startMinimized, setStartMinimized] = useState<boolean>(false)
   const [minimizeToTrayOnClose, setMinimizeToTrayOnClose] = useState<boolean>(true)
@@ -84,11 +100,20 @@ export const Settings: React.FC = () => {
       setMode(settings.connection.mode)
       setWslDistro(settings.connection.wslDistro ?? '')
       setCustomHost(settings.connection.customHost ?? '')
+      setSshTargetId(settings.connection.sshTargetId ?? '')
+      setSshHost(settings.connection.sshHost ?? '')
+      setSshAuthMethod(settings.connection.sshAuthMethod ?? 'key')
+      setSshIdentityFile(settings.connection.sshIdentityFile ?? '')
+      setSshRemoteSocket(settings.connection.sshRemoteSocket ?? '')
       setThemeChoice(settings.theme)
       setLogBufferLimit(settings.logBufferLimit)
       setMcpEnabled(settings.mcp?.enabled ?? true)
       setMcpPort(settings.mcp?.port ?? 47832)
       setMcpAuthToken(settings.mcp?.authToken ?? '')
+      setMcpSafeMode(settings.mcp?.safeMode ?? true)
+      setMcpRedactSecrets(settings.mcp?.redactSecrets ?? true)
+      setMcpApprovalTimeoutSecs(settings.mcp?.approvalTimeoutSecs ?? 120)
+      setRedactSecretsInUi(settings.redactSecretsInUi ?? true)
       setLaunchAtStartup(settings.launchAtStartup ?? false)
       setStartMinimized(settings.startMinimized ?? false)
       setMinimizeToTrayOnClose(settings.minimizeToTrayOnClose ?? true)
@@ -163,7 +188,9 @@ export const Settings: React.FC = () => {
     setSaving(true)
     try {
       const normalizedPort = Math.min(65535, Math.max(1024, Number(mcpPort) || 47832))
+      const normalizedTimeout = Math.min(600, Math.max(15, Number(mcpApprovalTimeoutSecs) || 120))
       setMcpPort(normalizedPort)
+      setMcpApprovalTimeoutSecs(normalizedTimeout)
 
       await window.harbor.updateSettings({
         theme: themeChoice,
@@ -174,18 +201,55 @@ export const Settings: React.FC = () => {
         trayNotifications,
         volumeHelperImage: volumeHelperImage.trim() || 'auto',
         autoCheckUpdates,
+        redactSecretsInUi,
         mcp: {
           enabled: mcpEnabled,
           port: normalizedPort,
-          authToken: mcpAuthToken.trim() || undefined
+          authToken: mcpAuthToken.trim() || undefined,
+          safeMode: mcpSafeMode,
+          redactSecrets: mcpRedactSecrets,
+          approvalTimeoutSecs: normalizedTimeout
         }
       })
       setTheme(themeChoice)
 
+      const savedSshTargets = settings?.sshTargets ?? []
+      const selectedSavedSsh =
+        mode === 'ssh' && sshTargetId
+          ? savedSshTargets.find((t) => t.id === sshTargetId)
+          : undefined
+
       const status = await window.harbor.switchEngine({
         mode,
         wslDistro: mode === 'wsl' ? wslDistro : undefined,
-        customHost: mode === 'custom' ? customHost : undefined
+        customHost: mode === 'custom' ? customHost : undefined,
+        sshTargetId: mode === 'ssh' && selectedSavedSsh ? selectedSavedSsh.id : undefined,
+        sshHost:
+          mode === 'ssh'
+            ? (selectedSavedSsh ? selectedSavedSsh.url : sshHost.trim() || undefined)
+            : undefined,
+        sshAuthMethod:
+          mode === 'ssh'
+            ? (selectedSavedSsh ? (selectedSavedSsh.authMethod ?? 'key') : sshAuthMethod)
+            : undefined,
+        sshIdentityFile:
+          mode === 'ssh'
+            ? (selectedSavedSsh
+                ? selectedSavedSsh.identityFile
+                : sshAuthMethod === 'key'
+                  ? sshIdentityFile.trim() || undefined
+                  : undefined)
+            : undefined,
+        sshRemoteSocket:
+          mode === 'ssh'
+            ? (selectedSavedSsh
+                ? selectedSavedSsh.remoteSocket
+                : sshRemoteSocket.trim() || undefined)
+            : undefined,
+        sshPassword:
+          mode === 'ssh' && !selectedSavedSsh && sshAuthMethod === 'password'
+            ? sshPassword || undefined
+            : undefined
       })
 
       await Promise.all([refetchSettings(), refetchEngine(), refetchMcpStatus()])
@@ -247,16 +311,30 @@ export const Settings: React.FC = () => {
                   desc: '/var/run/docker.sock'
                 },
                 {
+                  id: 'ssh',
+                  title: 'SSH Remote Host',
+                  desc: 'ssh://user@host (built-in tunnel)'
+                },
+                {
                   id: 'custom',
                   title: 'Custom Host',
-                  desc: 'unix://, tcp://, http://, or https://'
+                  desc: 'ssh://, unix://, tcp://, http://, or https://'
                 }
               ]
             : [
                 { id: 'auto', title: 'Auto-Detect', desc: 'Windows pipe first, then WSL2' },
                 { id: 'windows', title: 'Windows Named Pipe', desc: '//./pipe/docker_engine' },
                 { id: 'wsl', title: 'WSL2 Distribution', desc: 'Relay to /var/run/docker.sock' },
-                { id: 'custom', title: 'Custom Host', desc: 'tcp://, npipe://, or unix://' }
+                {
+                  id: 'ssh',
+                  title: 'SSH Remote Host',
+                  desc: 'ssh://user@host (built-in tunnel)'
+                },
+                {
+                  id: 'custom',
+                  title: 'Custom Host',
+                  desc: 'ssh://, tcp://, npipe://, or unix://'
+                }
               ]
           ).map((opt) => (
             <button
@@ -323,21 +401,168 @@ export const Settings: React.FC = () => {
           </div>
         )}
 
+        {mode === 'ssh' && (
+          <div className="p-4 rounded-xl bg-base/60 border border-border space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-primary flex items-center gap-1.5">
+                <Server className="w-3.5 h-3.5 text-accent" />
+                Select SSH Remote Target
+              </span>
+              <a
+                href="#ssh-targets"
+                onClick={(e) => {
+                  e.preventDefault()
+                  document.getElementById('ssh-targets')?.scrollIntoView({ behavior: 'smooth' })
+                }}
+                className="text-[11px] text-accent hover:underline"
+              >
+                Manage Saved Targets
+              </a>
+            </div>
+
+            {(settings?.sshTargets?.length ?? 0) > 0 && (
+              <div className="space-y-1.5">
+                {(settings?.sshTargets ?? []).map((t) => (
+                  <label
+                    key={t.id}
+                    className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer text-xs ${
+                      sshTargetId === t.id
+                        ? 'bg-accent-soft border-accent/40 text-primary'
+                        : 'bg-surface border-border text-secondary'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="radio"
+                        name="sshTarget"
+                        checked={sshTargetId === t.id}
+                        onChange={() => setSshTargetId(t.id)}
+                        className="accent-[var(--accent)]"
+                      />
+                      <span className="font-medium text-primary truncate">{t.name}</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-secondary truncate ml-2">
+                      {t.url}
+                    </span>
+                  </label>
+                ))}
+
+                <label
+                  className={`flex items-center justify-between p-2.5 rounded-lg border cursor-pointer text-xs ${
+                    !sshTargetId
+                      ? 'bg-accent-soft border-accent/40 text-primary'
+                      : 'bg-surface border-border text-secondary'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="sshTarget"
+                      checked={!sshTargetId}
+                      onChange={() => setSshTargetId('')}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span className="text-primary">Ad-hoc ssh:// URL</span>
+                  </span>
+                </label>
+              </div>
+            )}
+
+            {(!sshTargetId || (settings?.sshTargets?.length ?? 0) === 0) && (
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSshAuthMethod('key')}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                      sshAuthMethod === 'key'
+                        ? 'bg-accent-soft border-accent/50 text-primary'
+                        : 'bg-surface border-border text-secondary hover:text-primary'
+                    }`}
+                  >
+                    SSH Key / Agent
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSshAuthMethod('password')}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                      sshAuthMethod === 'password'
+                        ? 'bg-accent-soft border-accent/50 text-primary'
+                        : 'bg-surface border-border text-secondary hover:text-primary'
+                    }`}
+                  >
+                    Username &amp; Password
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-secondary mb-1">SSH Host URL</label>
+                    <input
+                      value={sshHost}
+                      onChange={(e) => setSshHost(e.target.value)}
+                      placeholder="ssh://deploy@203.0.113.10:22"
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                    />
+                    {sshHost.trim().length > 0 && !validateSshTargetUrl(sshHost).valid && (
+                      <p className="text-[11px] text-danger mt-1">
+                        {validateSshTargetUrl(sshHost).error}
+                      </p>
+                    )}
+                  </div>
+                  {sshAuthMethod === 'key' ? (
+                    <div>
+                      <label className="block text-xs text-secondary mb-1">
+                        Identity File (optional)
+                      </label>
+                      <input
+                        value={sshIdentityFile}
+                        onChange={(e) => setSshIdentityFile(e.target.value)}
+                        placeholder="~/.ssh/id_ed25519"
+                        className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs text-secondary mb-1">
+                        Password (session-only; save target below to remember)
+                      </label>
+                      <input
+                        type="password"
+                        value={sshPassword}
+                        onChange={(e) => setSshPassword(e.target.value)}
+                        placeholder="Enter SSH password"
+                        className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {mode === 'custom' && (
           <div>
             <label className="block text-xs text-secondary mb-1">Custom DOCKER_HOST</label>
             <input
               value={customHost}
               onChange={(e) => setCustomHost(e.target.value)}
-              placeholder="tcp://127.0.0.1:2375"
+              placeholder="tcp://127.0.0.1:2375 or ssh://user@host"
               className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
             />
           </div>
         )}
       </div>
 
+      {/* Saved Remote SSH Targets */}
+      <SshTargetsSection />
+
       {/* Docker Daemon Configuration (daemon.json) */}
       <DaemonConfigSection wslDistro={mode === 'wsl' && wslDistro ? wslDistro : undefined} />
+
+      {/* Docker Engine Updates */}
+      <EngineUpdateSection />
 
       {/* Startup */}
       <div className="rounded-xl bg-surface border border-border p-5 space-y-4">
@@ -509,6 +734,26 @@ export const Settings: React.FC = () => {
             Use <code className="font-mono text-primary">auto</code> to reuse local alpine/busybox or pull busybox:musl, or specify a custom image for offline environments.
           </p>
         </div>
+
+        <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+          <div>
+            <div className="text-xs font-medium text-primary">
+              Auto-mask .env &amp; secret values in UI
+            </div>
+            <div className="text-[11px] text-secondary mt-0.5">
+              Masks passwords, tokens, API keys, and .env values in Inspect, Stack .env, File Explorer, and Logs with click-to-reveal.
+            </div>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary">
+            <input
+              type="checkbox"
+              checked={redactSecretsInUi}
+              onChange={(e) => setRedactSecretsInUi(e.target.checked)}
+              className="accent-[var(--accent)] w-4 h-4"
+            />
+            {redactSecretsInUi ? 'Enabled' : 'Disabled'}
+          </label>
+        </div>
       </div>
 
       {/* MCP Server (AI Agent Integration) */}
@@ -591,6 +836,74 @@ export const Settings: React.FC = () => {
                 Generate
               </Button>
             </div>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 pt-1">
+          <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+            <div>
+              <div className="text-xs font-medium text-primary flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-accent" />
+                MCP Safe Mode (Approval Prompt for Destructive Calls)
+              </div>
+              <div className="text-[11px] text-secondary mt-0.5">
+                Requires explicit confirmation in Dockyard before AI agents can remove containers/volumes, run exec, write/delete files, prune, or modify daemon.json.
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary shrink-0">
+              <input
+                type="checkbox"
+                checked={mcpSafeMode}
+                onChange={(e) => setMcpSafeMode(e.target.checked)}
+                className="accent-[var(--accent)] w-4 h-4"
+              />
+              {mcpSafeMode ? 'Enabled' : 'Disabled'}
+            </label>
+          </div>
+
+          <div
+            className={`flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border transition-opacity ${
+              mcpSafeMode ? '' : 'opacity-50'
+            }`}
+          >
+            <div>
+              <div className="text-xs font-medium text-primary">
+                Approval Prompt Timeout (seconds)
+              </div>
+              <div className="text-[11px] text-secondary mt-0.5">
+                Unanswered destructive MCP calls are automatically denied after this timeout (15–600s).
+              </div>
+            </div>
+            <input
+              type="number"
+              min={15}
+              max={600}
+              disabled={!mcpSafeMode}
+              value={mcpApprovalTimeoutSecs}
+              onChange={(e) => setMcpApprovalTimeoutSecs(Number(e.target.value) || 120)}
+              className="w-24 px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono text-right"
+            />
+          </div>
+
+          <div className="flex items-center justify-between p-3 rounded-xl bg-base/50 border border-border">
+            <div>
+              <div className="text-xs font-medium text-primary flex items-center gap-1.5">
+                <ShieldAlert className="w-3.5 h-3.5 text-accent" />
+                Redact Secrets in MCP Responses
+              </div>
+              <div className="text-[11px] text-secondary mt-0.5">
+                Automatically masks .env variables, credentials, tokens, private keys, and URL passwords in MCP tool outputs.
+              </div>
+            </div>
+            <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary shrink-0">
+              <input
+                type="checkbox"
+                checked={mcpRedactSecrets}
+                onChange={(e) => setMcpRedactSecrets(e.target.checked)}
+                className="accent-[var(--accent)] w-4 h-4"
+              />
+              {mcpRedactSecrets ? 'Enabled' : 'Disabled'}
+            </label>
           </div>
         </div>
 
