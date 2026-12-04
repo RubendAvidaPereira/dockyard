@@ -17,9 +17,12 @@ import { StatusFooter } from '@/components/layout/StatusFooter'
 import { ToastContainer } from '@/components/layout/ToastContainer'
 import { GlobalTooltip } from '@/components/layout/GlobalTooltip'
 import { UpdateModal } from '@/components/layout/UpdateModal'
+import { EngineUpdateModal } from '@/components/layout/EngineUpdateModal'
 import { McpApprovalModal } from '@/components/layout/McpApprovalModal'
 import { OfflineState } from '@/components/layout/OfflineState'
+import { buildClientTargetKey } from '@/domain/engineUpdater'
 import { useAutoUpdateCheck } from '@/hooks/useAppUpdater'
+import { useAutoEngineUpdateCheck } from '@/hooks/useEngineUpdater'
 import { Dashboard } from '@/features/dashboard/DashboardPage'
 import { Containers } from '@/features/containers/ContainersPage'
 import { ContainerDetail } from '@/features/containers/detail'
@@ -54,6 +57,12 @@ const HarborShell: React.FC = () => {
 
   useDockerEventsSubscription()
   useAutoUpdateCheck(settings?.autoCheckUpdates ?? true)
+  useAutoEngineUpdateCheck(
+    settings?.autoCheckEngineUpdates ?? true,
+    settings?.autoUpdateEngine ?? false,
+    engineStatus?.connected ?? false,
+    buildClientTargetKey(engineStatus)
+  )
 
   useEffect(() => {
     let disposed = false
@@ -182,6 +191,7 @@ const HarborShell: React.FC = () => {
       <CommandPalette />
       <McpApprovalModal />
       <UpdateModal />
+      <EngineUpdateModal />
       <ToastContainer />
       <GlobalTooltip />
     </div>

@@ -973,6 +973,12 @@ export interface HarborApi {
   restartDaemon: (wslDistro?: string) => Promise<RestartDaemonResult>
   onDockerEvent: (cb: (event: DockerEventMessage) => void) => () => void
   onEngineStatusChanged: (cb: (status: DockerEngineStatus) => void) => () => void
+  checkEngineUpdate: (refreshRepo?: boolean) => Promise<EngineUpdateCheckResult>
+  startEngineUpdate: (req: EngineUpdateStartRequest) => Promise<string>
+  getEngineUpdateState: () => Promise<EngineUpdateRuntimeSnapshot>
+  dismissEngineUpdateVersion: (targetKey: string, version?: string) => Promise<AppSettings>
+  onEngineUpdateOutput: (cb: (chunk: EngineUpdateOutputChunk) => void) => () => void
+  onEngineUpdateStatus: (cb: (event: EngineUpdateStatusEvent) => void) => () => void
 
   // Containers
   listContainers: () => Promise<ContainerSummary[]>

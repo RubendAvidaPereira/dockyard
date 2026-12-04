@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUpCircle,
   Blocks,
   Box,
   ExternalLink,
@@ -24,6 +25,7 @@ import {
   useSettings,
   useVolumes
 } from '@/hooks/useDockerQueries'
+import { useEngineUpdater } from '@/hooks/useEngineUpdater'
 
 interface PaletteAction {
   id: string
@@ -52,6 +54,7 @@ export const CommandPalette: React.FC = () => {
   const { data: containers = [] } = useContainers(engineStatus?.connected ?? false)
   const { data: volumes = [] } = useVolumes(engineStatus?.connected ?? false)
   const { data: hostProfiles = [] } = useHostShellProfiles()
+  const { checkForEngineUpdates, setModalOpen: setEngineUpdateModalOpen } = useEngineUpdater()
   const [query, setQuery] = useState('')
 
   useEffect(() => {
@@ -142,7 +145,28 @@ export const CommandPalette: React.FC = () => {
         label: 'Go to Settings',
         icon: <Settings className="w-4 h-4 text-accent" />,
         onSelect: () => setActiveNav('settings')
-      }
+      },
+      {
+        id: 'engine-update-check',
+        label: 'Check for Docker Engine Updates',
+        subtitle: engineStatus?.targetLabel ?? 'Active engine',
+        icon: <ArrowUpCircle className="w-4 h-4 text-accent" />,
+        onSelect: () => {
+          setEngineUpdateModalOpen(true)
+          void checkForEngineUpdates({ silent: false, refreshRepo: true })
+        }
+      },
+      ...(engineStatus?.connected
+        ? [
+            {
+              id: 'engine-update-open',
+              label: 'Open Docker Engine Updater',
+              subtitle: engineStatus.targetLabel,
+              icon: <ArrowUpCircle className="w-4 h-4 text-success" />,
+              onSelect: () => setEngineUpdateModalOpen(true)
+            }
+          ]
+        : [])
     ]
 
     const hostShellItems: PaletteAction[] = hostProfiles.map((p) => ({
@@ -278,7 +302,11 @@ export const CommandPalette: React.FC = () => {
     openContainerFiles,
     openVolumeDetail,
     openHostTerminal,
-    addToast
+    addToast,
+    engineStatus?.connected,
+    engineStatus?.targetLabel,
+    checkForEngineUpdates,
+    setEngineUpdateModalOpen
   ])
 
   if (!commandPaletteOpen) return null

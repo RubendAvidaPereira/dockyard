@@ -4,12 +4,14 @@ import { getVersion } from '@tauri-apps/api/app'
 import {
   Activity,
   AlertTriangle,
+  ArrowUpCircle,
   Bot,
   Box,
   Copy,
   HardDrive,
   Lock,
   Power,
+  RefreshCw,
   Settings,
   Shield,
   ShieldCheck,
@@ -27,6 +29,7 @@ import {
   useSettings,
   useSystemInfo
 } from '@/hooks/useDockerQueries'
+import { useEngineUpdater } from '@/hooks/useEngineUpdater'
 import { formatBytes, formatRelativeTime } from '@/utils/format'
 import {
   buildMcpConfigSnippet,
@@ -55,6 +58,12 @@ export const StatusFooter: React.FC = () => {
   const { data: containers = [] } = useContainers(connected)
   const { data: mcpStatus } = useMcpStatus()
   const { data: settings } = useSettings()
+  const {
+    isBusy: engineUpdateBusy,
+    shouldShowBadge: engineUpdateBadge,
+    targetVersion: engineTargetVersion,
+    setModalOpen: setEngineUpdateModalOpen
+  } = useEngineUpdater()
 
   const [openPopover, setOpenPopover] = useState<FooterPopover>(null)
   const [togglingMcp, setTogglingMcp] = useState(false)
@@ -412,23 +421,49 @@ export const StatusFooter: React.FC = () => {
         <span className="h-3.5 w-px bg-border mx-1 shrink-0" aria-hidden="true" />
 
         {connected ? (
-          <button
-            type="button"
-            onClick={() => setActiveNav('dashboard')}
-            title={engineTooltip}
-            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors truncate"
-          >
-            <span className="w-2 h-2 rounded-full bg-success shrink-0" />
-            <span className="truncate">
-              Docker {systemInfo?.serverVersion ?? 'Connected'}
-              {systemInfo && (
-                <span className="hidden md:inline text-muted">
-                  {' '}
-                  · {systemInfo.cpus} CPU · {formatBytes(systemInfo.memTotal)}
-                </span>
-              )}
-            </span>
-          </button>
+          <div className="inline-flex items-center gap-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveNav('dashboard')}
+              title={engineTooltip}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors truncate"
+            >
+              <span className="w-2 h-2 rounded-full bg-success shrink-0" />
+              <span className="truncate">
+                Docker {systemInfo?.serverVersion ?? 'Connected'}
+                {systemInfo && (
+                  <span className="hidden md:inline text-muted">
+                    {' '}
+                    · {systemInfo.cpus} CPU · {formatBytes(systemInfo.memTotal)}
+                  </span>
+                )}
+              </span>
+            </button>
+            {(engineUpdateBusy || engineUpdateBadge) && (
+              <button
+                type="button"
+                onClick={() => setEngineUpdateModalOpen(true)}
+                title={
+                  engineUpdateBusy
+                    ? 'Docker Engine update in progress'
+                    : `Docker Engine v${engineTargetVersion} available — click to update`
+                }
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-accent-soft text-accent border border-accent/35 hover:bg-accent/20 transition-colors text-[10px] font-medium shrink-0"
+              >
+                {engineUpdateBusy ? (
+                  <>
+                    <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                    <span>Updating...</span>
+                  </>
+                ) : (
+                  <>
+                    <ArrowUpCircle className="w-2.5 h-2.5" />
+                    <span>v{engineTargetVersion}</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         ) : (
           <button
             type="button"

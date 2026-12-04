@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Check,
   ChevronDown,
+  Copy,
   ExternalLink,
   FolderOpen,
   Monitor,
+  Play,
   Plus,
   RefreshCw,
   RotateCw,
@@ -63,10 +66,13 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
   const {
     resolvedTheme,
     pendingHostTerminalProfileId,
+    pendingHostTerminalCommand,
     clearPendingHostTerminalProfile,
+    clearPendingHostTerminalCommand,
     setActiveHostTerminalCount,
     addToast
   } = useAppStore()
+  const [copiedQueuedCmd, setCopiedQueuedCmd] = useState(false)
 
   const { data: engineStatus } = useEngineStatus()
   const {
@@ -553,6 +559,61 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
             >
               <RotateCw className="w-3.5 h-3.5" />
               Restart
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Queued Engine Upgrade Command Banner */}
+      {pendingHostTerminalCommand && (
+        <div className="px-4 py-2 bg-accent-soft/45 border-b border-accent/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <span className="font-semibold text-accent shrink-0">Queued Command:</span>
+            <code className="font-mono text-[11px] text-primary truncate">
+              {pendingHostTerminalCommand}
+            </code>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                void navigator.clipboard.writeText(pendingHostTerminalCommand)
+                setCopiedQueuedCmd(true)
+                addToast({
+                  title: 'Command copied',
+                  description: pendingHostTerminalCommand.slice(0, 120),
+                  variant: 'success'
+                })
+                setTimeout(() => setCopiedQueuedCmd(false), 2000)
+              }}
+            >
+              {copiedQueuedCmd ? (
+                <Check className="w-3.5 h-3.5 text-success" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              Copy
+            </Button>
+            {activeTab && activeTab.status === 'running' && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  paneRefs.current[activeTab.id]?.sendCommand(pendingHostTerminalCommand)
+                  clearPendingHostTerminalCommand()
+                }}
+              >
+                <Play className="w-3.5 h-3.5" />
+                Run Command
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => clearPendingHostTerminalCommand()}
+            >
+              Dismiss
             </Button>
           </div>
         </div>

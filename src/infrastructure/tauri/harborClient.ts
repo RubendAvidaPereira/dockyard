@@ -11,6 +11,11 @@ import type {
   DockerConnectionConfig,
   DockerEngineStatus,
   DockerEventMessage,
+  EngineUpdateCheckResult,
+  EngineUpdateOutputChunk,
+  EngineUpdateRuntimeSnapshot,
+  EngineUpdateStartRequest,
+  EngineUpdateStatusEvent,
   ExecStartOptions,
   ExternalHostTerminalRequest,
   ExternalTerminalRequest,
@@ -59,6 +64,16 @@ export function createTauriHarborApi(): HarborApi {
     onDockerEvent: (cb) => subscribe<DockerEventMessage>(TAURI_EVENTS.ENGINE_EVENT, cb),
     onEngineStatusChanged: (cb) =>
       subscribe<DockerEngineStatus>(TAURI_EVENTS.ENGINE_STATUS_CHANGED, cb),
+    checkEngineUpdate: (refreshRepo?: boolean) =>
+      invoke('engine_update_check', { refreshRepo: refreshRepo ?? false }),
+    startEngineUpdate: (req: EngineUpdateStartRequest) => invoke('engine_update_start', { req }),
+    getEngineUpdateState: () => invoke('engine_update_state'),
+    dismissEngineUpdateVersion: (targetKey: string, version?: string) =>
+      invoke('engine_update_dismiss_version', { targetKey, version: version ?? null }),
+    onEngineUpdateOutput: (cb) =>
+      subscribe<EngineUpdateOutputChunk>(TAURI_EVENTS.ENGINE_UPDATE_OUTPUT, cb),
+    onEngineUpdateStatus: (cb) =>
+      subscribe<EngineUpdateStatusEvent>(TAURI_EVENTS.ENGINE_UPDATE_STATUS, cb),
 
     // Containers
     listContainers: () => invoke('containers_list'),

@@ -29,6 +29,7 @@ import {
 } from '@/hooks/useDockerQueries'
 import { Badge, Button } from '@/components/ui'
 import { DaemonConfigSection } from '@/features/settings/components/DaemonConfigSection'
+import { EngineUpdateSection } from '@/features/settings/components/EngineUpdateSection'
 import { SshTargetsSection } from '@/features/settings/components/SshTargetsSection'
 import { buildMcpConfigSnippet, buildMcpEndpointUrl } from '@/utils/mcpConfig'
 
@@ -559,6 +560,9 @@ export const Settings: React.FC = () => {
 
       {/* Docker Daemon Configuration (daemon.json) */}
       <DaemonConfigSection wslDistro={mode === 'wsl' && wslDistro ? wslDistro : undefined} />
+
+      {/* Docker Engine Updates */}
+      <EngineUpdateSection />
 
       {/* Startup */}
       <div className="rounded-xl bg-surface border border-border p-5 space-y-4">

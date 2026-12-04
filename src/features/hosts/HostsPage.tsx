@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUpCircle,
   Check,
   Monitor,
   Plug,
@@ -15,8 +16,10 @@ import {
   useEngineStatus,
   usePlatformInfo,
   useSettings,
+  useSystemInfo,
   useWslDistros
 } from '@/hooks/useDockerQueries'
+import { useEngineUpdater } from '@/hooks/useEngineUpdater'
 import { Badge, Button } from '@/components/ui'
 import { SshTargetsSection } from '@/features/settings/components/SshTargetsSection'
 
@@ -45,6 +48,15 @@ export const HostsPage: React.FC = () => {
 
   const connected = engineStatus?.connected ?? false
   const connecting = Boolean(engineStatus?.connecting)
+  const { data: systemInfo } = useSystemInfo(connected)
+  const {
+    status: engineUpdateStatus,
+    isBusy: engineUpdateBusy,
+    shouldShowBadge: engineUpdateBadge,
+    targetVersion: engineTargetVersion,
+    checkForEngineUpdates,
+    setModalOpen: setEngineUpdateModalOpen
+  } = useEngineUpdater()
 
   const handleSwitch = async (key: string, config: DockerConnectionConfig): Promise<void> => {
     setSwitchingKey(key)
@@ -160,11 +172,45 @@ export const HostsPage: React.FC = () => {
             {engineStatus?.targetLabel ?? 'Connecting...'}
           </span>
         </div>
-        {engineStatus?.endpoint && (
-          <span className="font-mono text-[11px] text-secondary truncate">
-            {engineStatus.endpoint}
-          </span>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {connected && systemInfo?.serverVersion && (
+            <span className="font-mono text-[11px] text-secondary">
+              v{systemInfo.serverVersion}
+            </span>
+          )}
+          {engineStatus?.endpoint && (
+            <span className="font-mono text-[11px] text-secondary truncate">
+              {engineStatus.endpoint}
+            </span>
+          )}
+          {connected && (
+            engineUpdateBusy || engineUpdateBadge ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => setEngineUpdateModalOpen(true)}
+              >
+                <ArrowUpCircle className="w-3.5 h-3.5" />
+                {engineUpdateBusy ? 'Updating...' : `Update v${engineTargetVersion}`}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={engineUpdateStatus === 'checking'}
+                onClick={() => {
+                  void checkForEngineUpdates({ silent: false, refreshRepo: true })
+                  setEngineUpdateModalOpen(true)
+                }}
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${engineUpdateStatus === 'checking' ? 'animate-spin' : ''}`}
+                />
+                Check Engine
+              </Button>
+            )
+          )}
+        </div>
       </div>
 
       {/* Local Targets */}
