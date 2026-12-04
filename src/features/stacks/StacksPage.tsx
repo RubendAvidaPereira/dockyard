@@ -5,6 +5,8 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileCode2,
   FolderOpen,
   Loader2,
@@ -15,11 +17,13 @@ import {
   RotateCw,
   ScrollText,
   Search,
+  Shield,
   Square,
   Terminal,
   Trash2,
   Zap
 } from 'lucide-react'
+import { redactEnvFileContent, redactText } from '@/domain/redaction'
 import type {
   StackFilesContent,
   StackOutputBuffer,
@@ -27,7 +31,7 @@ import type {
   StackSummary
 } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
-import { useEngineStatus, useStacks } from '@/hooks/useDockerQueries'
+import { useEngineStatus, useSettings, useStacks } from '@/hooks/useDockerQueries'
 import { Badge, Button, EmptyState, Modal } from '@/components/ui'
 import { BulkActionBar, SelectCheckbox, useMultiSelect } from '@/components/ui/MultiSelect'
 
@@ -141,6 +145,8 @@ function statusLabel(stack: StackSummary): string {
 
 export const Stacks: React.FC = () => {
   const { openContainerDetail, openLogs, addToast } = useAppStore()
+  const { data: settings } = useSettings()
+  const maskSecrets = settings?.redactSecretsInUi ?? true
   const { data: engineStatus } = useEngineStatus()
   const connected = engineStatus?.connected ?? false
   const { data: stacks = [], refetch } = useStacks(connected)
@@ -184,6 +190,8 @@ export const Stacks: React.FC = () => {
   const [editFilePath, setEditFilePath] = useState('')
   const [editEnvFilePath, setEditEnvFilePath] = useState('')
   const [editAutoStart, setEditAutoStart] = useState(false)
+  const [envRevealed, setEnvRevealed] = useState(false)
+  const [composeRevealed, setComposeRevealed] = useState(false)
 
   // Confirm Down / Delete modals
   const [downTarget, setDownTarget] = useState<StackSummary | null>(null)
@@ -385,6 +393,8 @@ export const Stacks: React.FC = () => {
       setEditFilePath(files.composeFilePath ?? '')
       setEditEnvFilePath(files.envFilePath ?? '')
       setEditAutoStart(stack.autoStart)
+      setEnvRevealed(false)
+      setComposeRevealed(false)
     } catch (err) {
       addToast({
         title: 'Could not load stack files',
@@ -1193,11 +1203,36 @@ export const Stacks: React.FC = () => {
               <div className="flex items-center justify-between mb-1">
                 <span className="text-xs font-medium text-secondary">compose.yaml</span>
                 {!editFiles?.editable && (
-                  <span className="text-[11px] text-warning">Read-only preview (WSL-native path)</span>
+                  <div className="flex items-center gap-2">
+                    {maskSecrets && redactText(editYaml).count > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setComposeRevealed((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
+                      >
+                        {composeRevealed ? (
+                          <>
+                            <EyeOff className="w-3 h-3" />
+                            Mask secrets
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="w-3 h-3" />
+                            Reveal secrets
+                          </>
+                        )}
+                      </button>
+                    )}
+                    <span className="text-[11px] text-warning">Read-only preview (WSL-native path)</span>
+                  </div>
                 )}
               </div>
               <textarea
-                value={editYaml}
+                value={
+                  !editFiles?.editable && maskSecrets && !composeRevealed
+                    ? redactText(editYaml).text
+                    : editYaml
+                }
                 onChange={(e) => setEditYaml(e.target.value)}
                 readOnly={!editFiles?.editable}
                 rows={12}
@@ -1208,15 +1243,50 @@ export const Stacks: React.FC = () => {
 
             {editStack.sourceType === 'inline' && (
               <div>
-                <label className="block text-xs font-medium text-secondary mb-1">.env</label>
-                <textarea
-                  value={editEnv}
-                  onChange={(e) => setEditEnv(e.target.value)}
-                  rows={4}
-                  spellCheck={false}
-                  placeholder="KEY=VALUE"
-                  className="w-full p-3 text-xs font-mono rounded-lg bg-base border border-border text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
-                />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center gap-2">
+                    <label className="block text-xs font-medium text-secondary">.env</label>
+                    {maskSecrets && editEnv.trim().length > 0 && !envRevealed && (
+                      <Badge variant="accent">
+                        <Shield className="w-2.5 h-2.5" />
+                        Secrets masked
+                      </Badge>
+                    )}
+                  </div>
+                  {maskSecrets && editEnv.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setEnvRevealed((v) => !v)}
+                      className="inline-flex items-center gap-1 text-xs text-accent hover:underline font-medium"
+                    >
+                      {envRevealed ? (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5" />
+                          Hide .env
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="w-3.5 h-3.5" />
+                          Reveal &amp; Edit .env
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+                {maskSecrets && editEnv.trim().length > 0 && !envRevealed ? (
+                  <pre className="w-full p-3 text-xs font-mono rounded-lg bg-base border border-border text-primary/90 whitespace-pre-wrap break-all max-h-40 overflow-y-auto">
+                    {redactEnvFileContent(editEnv).text}
+                  </pre>
+                ) : (
+                  <textarea
+                    value={editEnv}
+                    onChange={(e) => setEditEnv(e.target.value)}
+                    rows={4}
+                    spellCheck={false}
+                    placeholder="KEY=VALUE"
+                    className="w-full p-3 text-xs font-mono rounded-lg bg-base border border-border text-primary focus:outline-none focus:ring-2 focus:ring-accent/40"
+                  />
+                )}
               </div>
             )}
 

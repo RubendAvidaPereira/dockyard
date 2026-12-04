@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { TAURI_EVENTS } from './events'
 import { subscribe } from './subscribe'
 import type {
-  AppSettings,
+  AppSettingsPatch,
   ContainerStatsPoint,
   CreateNetworkRequest,
   CreateStackRequest,
@@ -11,6 +11,11 @@ import type {
   DockerConnectionConfig,
   DockerEngineStatus,
   DockerEventMessage,
+  EngineUpdateCheckResult,
+  EngineUpdateOutputChunk,
+  EngineUpdateRuntimeSnapshot,
+  EngineUpdateStartRequest,
+  EngineUpdateStatusEvent,
   ExecStartOptions,
   ExternalHostTerminalRequest,
   ExternalTerminalRequest,
@@ -19,6 +24,8 @@ import type {
   HostTerminalStartOptions,
   LogChunk,
   LogSearchRequest,
+  McpApprovalRequest,
+  McpApprovalResolution,
   MultiLogBatchEvent,
   MultiLogStartRequest,
   MultiLogUpdateRequest,
@@ -43,6 +50,12 @@ export function createTauriHarborApi(): HarborApi {
     getEngineStatsSnapshot: () => invoke('engine_stats_snapshot'),
     switchEngine: (config: DockerConnectionConfig) => invoke('engine_switch', { config }),
     listWslDistros: () => invoke('engine_wsl_distros'),
+    listSshConfigHosts: () => invoke('engine_ssh_config_hosts'),
+    testSshTarget: (req) => invoke('engine_ssh_test', { req }),
+    setSshTargetPassword: (targetId: string, password: string, remember: boolean) =>
+      invoke('engine_ssh_set_password', { targetId, password, remember }),
+    clearSshTargetPassword: (targetId: string) =>
+      invoke('engine_ssh_clear_password', { targetId }),
     getDaemonConfig: (wslDistro?: string) =>
       invoke('engine_daemon_config_get', { wslDistro: wslDistro ?? null }),
     saveDaemonConfig: (req: SaveDaemonConfigRequest) => invoke('engine_daemon_config_save', { req }),
@@ -51,6 +64,16 @@ export function createTauriHarborApi(): HarborApi {
     onDockerEvent: (cb) => subscribe<DockerEventMessage>(TAURI_EVENTS.ENGINE_EVENT, cb),
     onEngineStatusChanged: (cb) =>
       subscribe<DockerEngineStatus>(TAURI_EVENTS.ENGINE_STATUS_CHANGED, cb),
+    checkEngineUpdate: (refreshRepo?: boolean) =>
+      invoke('engine_update_check', { refreshRepo: refreshRepo ?? false }),
+    startEngineUpdate: (req: EngineUpdateStartRequest) => invoke('engine_update_start', { req }),
+    getEngineUpdateState: () => invoke('engine_update_state'),
+    dismissEngineUpdateVersion: (targetKey: string, version?: string) =>
+      invoke('engine_update_dismiss_version', { targetKey, version: version ?? null }),
+    onEngineUpdateOutput: (cb) =>
+      subscribe<EngineUpdateOutputChunk>(TAURI_EVENTS.ENGINE_UPDATE_OUTPUT, cb),
+    onEngineUpdateStatus: (cb) =>
+      subscribe<EngineUpdateStatusEvent>(TAURI_EVENTS.ENGINE_UPDATE_STATUS, cb),
 
     // Containers
     listContainers: () => invoke('containers_list'),
@@ -215,9 +238,16 @@ export function createTauriHarborApi(): HarborApi {
     // Settings & Window
     getPlatformInfo: () => invoke('system_platform_info'),
     getSettings: () => invoke('settings_get'),
-    updateSettings: (partial: Partial<AppSettings>) => invoke('settings_update', { partial }),
+    updateSettings: (partial: AppSettingsPatch) => invoke('settings_update', { partial }),
     getMcpStatus: () => invoke('mcp_status'),
     generateMcpToken: () => invoke('mcp_generate_token'),
+    listMcpApprovals: () => invoke('mcp_approvals_list'),
+    respondMcpApproval: (id: string, approved: boolean, reason?: string) =>
+      invoke('mcp_approval_respond', { id, approved, reason: reason ?? null }),
+    onMcpApprovalRequested: (cb) =>
+      subscribe<McpApprovalRequest>(TAURI_EVENTS.MCP_APPROVAL_REQUESTED, cb),
+    onMcpApprovalResolved: (cb) =>
+      subscribe<McpApprovalResolution>(TAURI_EVENTS.MCP_APPROVAL_RESOLVED, cb),
     notifyThemeChanged: (resolvedTheme: 'dark' | 'light') => {
       void invoke('window_theme_changed', { resolvedTheme })
     },
@@ -236,6 +266,7 @@ export function createTauriHarborApi(): HarborApi {
     pickUploadFile: (allowDirectory?: boolean) =>
       invoke('host_pick_upload_file', { allowDirectory: allowDirectory ?? false }),
     pickSavePath: (defaultName: string) => invoke('host_pick_save_path', { defaultName }),
+    pickSshKeyFile: () => invoke('host_pick_ssh_key_file'),
 
     // Host PC CLI
     listHostShellProfiles: () => invoke('host_terminal_profiles'),

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
+  ArrowUpCircle,
   Blocks,
   Box,
   ExternalLink,
@@ -10,16 +12,20 @@ import {
   Network,
   ScrollText,
   Search,
+  Server,
   Settings,
   Terminal
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
 import {
+  queryKeys,
   useContainers,
   useEngineStatus,
   useHostShellProfiles,
+  useSettings,
   useVolumes
 } from '@/hooks/useDockerQueries'
+import { useEngineUpdater } from '@/hooks/useEngineUpdater'
 
 interface PaletteAction {
   id: string
@@ -41,10 +47,14 @@ export const CommandPalette: React.FC = () => {
     openHostTerminal,
     addToast
   } = useAppStore()
+  const queryClient = useQueryClient()
   const { data: engineStatus } = useEngineStatus()
+  const { data: settings } = useSettings()
+  const sshTargets = settings?.sshTargets ?? []
   const { data: containers = [] } = useContainers(engineStatus?.connected ?? false)
   const { data: volumes = [] } = useVolumes(engineStatus?.connected ?? false)
   const { data: hostProfiles = [] } = useHostShellProfiles()
+  const { checkForEngineUpdates, setModalOpen: setEngineUpdateModalOpen } = useEngineUpdater()
   const [query, setQuery] = useState('')
 
   useEffect(() => {
@@ -71,6 +81,13 @@ export const CommandPalette: React.FC = () => {
         label: 'Go to Dashboard',
         icon: <LayoutDashboard className="w-4 h-4 text-accent" />,
         onSelect: () => setActiveNav('dashboard')
+      },
+      {
+        id: 'nav-hosts',
+        label: 'Go to Hosts',
+        subtitle: 'Switch local, WSL2, or SSH Docker hosts',
+        icon: <Server className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('hosts')
       },
       {
         id: 'nav-containers',
@@ -128,7 +145,28 @@ export const CommandPalette: React.FC = () => {
         label: 'Go to Settings',
         icon: <Settings className="w-4 h-4 text-accent" />,
         onSelect: () => setActiveNav('settings')
-      }
+      },
+      {
+        id: 'engine-update-check',
+        label: 'Check for Docker Engine Updates',
+        subtitle: engineStatus?.targetLabel ?? 'Active engine',
+        icon: <ArrowUpCircle className="w-4 h-4 text-accent" />,
+        onSelect: () => {
+          setEngineUpdateModalOpen(true)
+          void checkForEngineUpdates({ silent: false, refreshRepo: true })
+        }
+      },
+      ...(engineStatus?.connected
+        ? [
+            {
+              id: 'engine-update-open',
+              label: 'Open Docker Engine Updater',
+              subtitle: engineStatus.targetLabel,
+              icon: <ArrowUpCircle className="w-4 h-4 text-success" />,
+              onSelect: () => setEngineUpdateModalOpen(true)
+            }
+          ]
+        : [])
     ]
 
     const hostShellItems: PaletteAction[] = hostProfiles.map((p) => ({
@@ -137,6 +175,41 @@ export const CommandPalette: React.FC = () => {
       subtitle: p.subtitle ?? p.kind,
       icon: <Terminal className="w-4 h-4 text-success" />,
       onSelect: () => openHostTerminal(p.id)
+    }))
+
+    const sshEngineItems: PaletteAction[] = sshTargets.map((t) => ({
+      id: `engine-ssh-${t.id}`,
+      label: `Switch Engine — SSH · ${t.name}`,
+      subtitle: t.url,
+      icon: <Server className="w-4 h-4 text-accent" />,
+      onSelect: () => {
+        void window.harbor
+          .switchEngine({
+            mode: 'ssh',
+            sshTargetId: t.id,
+            sshHost: t.url,
+            sshAuthMethod: t.authMethod ?? 'key',
+            sshIdentityFile: t.identityFile,
+            sshRemoteSocket: t.remoteSocket
+          })
+          .then((next) => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.engineStatus })
+            addToast({
+              title: next.connected ? 'Engine switched' : 'Connection failed',
+              description: next.connected
+                ? `Connected to ${next.targetLabel}`
+                : next.error || 'Could not reach SSH Docker Engine',
+              variant: next.connected ? 'success' : 'warning'
+            })
+          })
+          .catch((err) =>
+            addToast({
+              title: 'Switch error',
+              description: err instanceof Error ? err.message : String(err),
+              variant: 'danger'
+            })
+          )
+      }
     }))
 
     const containerItems: PaletteAction[] = containers.flatMap((c) => [
@@ -201,7 +274,13 @@ export const CommandPalette: React.FC = () => {
       }
     ])
 
-    const all = [...containerItems, ...volumeItems, ...hostShellItems, ...navItems]
+    const all = [
+      ...containerItems,
+      ...volumeItems,
+      ...sshEngineItems,
+      ...hostShellItems,
+      ...navItems
+    ]
     const q = query.trim().toLowerCase()
     if (!q) return all.slice(0, 16)
     return all
@@ -213,15 +292,21 @@ export const CommandPalette: React.FC = () => {
   }, [
     containers,
     volumes,
+    sshTargets,
     hostProfiles,
     query,
+    queryClient,
     setActiveNav,
     openLogs,
     openContainerDetail,
     openContainerFiles,
     openVolumeDetail,
     openHostTerminal,
-    addToast
+    addToast,
+    engineStatus?.connected,
+    engineStatus?.targetLabel,
+    checkForEngineUpdates,
+    setEngineUpdateModalOpen
   ])
 
   if (!commandPaletteOpen) return null

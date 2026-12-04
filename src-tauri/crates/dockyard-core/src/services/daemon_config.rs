@@ -221,6 +221,15 @@ async fn resolve_target(
                 )
             }
         }
+        ResolvedTarget::Ssh => (
+            DaemonConfigTargetKind::Remote,
+            status.target_label,
+            None,
+            "".to_string(),
+            false,
+            false,
+            Some("Remote SSH Docker daemon.json cannot be edited directly from Dockyard. Open an SSH Host Terminal to edit /etc/docker/daemon.json on the remote server.".to_string()),
+        ),
         ResolvedTarget::Custom => (
             DaemonConfigTargetKind::Remote,
             format!("Remote · {}", status.endpoint),
@@ -478,7 +487,7 @@ pub async fn restart_daemon(
                         .connect(DockerConnectionConfig {
                             mode: ConnectionMode::Wsl,
                             wsl_distro: Some(distro),
-                            custom_host: None,
+                            ..Default::default()
                         })
                         .await;
                     RestartDaemonResult {

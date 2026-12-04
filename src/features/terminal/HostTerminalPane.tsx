@@ -30,6 +30,9 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
     const termRef = useRef<XTerm | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
     const sessionIdRef = useRef<string | null>(null)
+    const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null)
+    const fitRafRef = useRef<number | null>(null)
+    const syncSizeRef = useRef<((forceNotify?: boolean) => void) | null>(null)
     const onStatusChangeRef = useRef(onStatusChange)
     const themeRef = useRef(resolvedTheme)
     const activeVisibleRef = useRef(isActive && isVisible)
@@ -60,16 +63,12 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
     }, [resolvedTheme])
 
     useEffect(() => {
+      if (termRef.current) {
+        termRef.current.options.cursorBlink = isActive && isVisible
+      }
       if (!isActive || !isVisible) return
       const id = requestAnimationFrame(() => {
-        fitAddonRef.current?.fit()
-        if (termRef.current && sessionIdRef.current) {
-          window.harbor.resizeHostTerminal(
-            sessionIdRef.current,
-            termRef.current.cols,
-            termRef.current.rows
-          )
-        }
+        syncSizeRef.current?.(false)
         termRef.current?.focus()
       })
       return () => cancelAnimationFrame(id)
@@ -80,7 +79,7 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
       if (!container) return
 
       const term = new XTerm({
-        cursorBlink: true,
+        cursorBlink: activeVisibleRef.current,
         fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
         fontSize: 13,
         scrollback: 5000,
@@ -90,13 +89,35 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
       const fitAddon = new FitAddon()
       term.loadAddon(fitAddon)
       term.open(container)
-      fitAddon.fit()
+      if (container.clientWidth > 0 && container.clientHeight > 0) {
+        fitAddon.fit()
+      }
       if (activeVisibleRef.current) {
         term.focus()
       }
 
       termRef.current = term
       fitAddonRef.current = fitAddon
+      lastSentSizeRef.current = null
+
+      const syncSize = (forceNotify = false): void => {
+        if (!activeVisibleRef.current) return
+        if (container.clientWidth <= 0 || container.clientHeight <= 0) return
+        const proposed = fitAddon.proposeDimensions()
+        if (!proposed || proposed.cols < 2 || proposed.rows < 2) return
+        if (proposed.cols !== term.cols || proposed.rows !== term.rows) {
+          term.resize(proposed.cols, proposed.rows)
+        }
+        const prev = lastSentSizeRef.current
+        if (
+          sessionIdRef.current &&
+          (forceNotify || !prev || prev.cols !== term.cols || prev.rows !== term.rows)
+        ) {
+          lastSentSizeRef.current = { cols: term.cols, rows: term.rows }
+          window.harbor.resizeHostTerminal(sessionIdRef.current, term.cols, term.rows)
+        }
+      }
+      syncSizeRef.current = syncSize
 
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== 'keydown') return true
@@ -175,18 +196,24 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
 
       const resizeObserver = new ResizeObserver(() => {
         if (!activeVisibleRef.current) return
-        fitAddon.fit()
-        if (sessionIdRef.current) {
-          window.harbor.resizeHostTerminal(sessionIdRef.current, term.cols, term.rows)
+        if (fitRafRef.current !== null) {
+          cancelAnimationFrame(fitRafRef.current)
         }
+        fitRafRef.current = requestAnimationFrame(() => {
+          fitRafRef.current = null
+          syncSize(false)
+        })
       })
       resizeObserver.observe(container)
+
+      const initialCols = term.cols
+      const initialRows = term.rows
 
       void window.harbor
         .startHostTerminal({
           profileId: profile.id,
-          cols: term.cols,
-          rows: term.rows,
+          cols: initialCols,
+          rows: initialRows,
           cwd: cwd?.trim() || undefined
         })
         .then((res) => {
@@ -195,6 +222,7 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
             return
           }
           sessionIdRef.current = res.sessionId
+          lastSentSizeRef.current = { cols: initialCols, rows: initialRows }
           onStatusChangeRef.current('running')
 
           for (const item of earlyData) {
@@ -209,8 +237,7 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
           if (matchedExit) {
             handleExit(matchedExit.exitCode, matchedExit.error)
           } else if (activeVisibleRef.current) {
-            fitAddon.fit()
-            window.harbor.resizeHostTerminal(res.sessionId, term.cols, term.rows)
+            syncSize(false)
             term.focus()
           }
         })
@@ -223,6 +250,12 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
 
       return () => {
         cancelled = true
+        if (fitRafRef.current !== null) {
+          cancelAnimationFrame(fitRafRef.current)
+          fitRafRef.current = null
+        }
+        syncSizeRef.current = null
+        lastSentSizeRef.current = null
         if (sessionIdRef.current) {
           void window.harbor.stopHostTerminal(sessionIdRef.current)
           sessionIdRef.current = null
@@ -263,7 +296,7 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
       <div
         ref={hostRef}
         onContextMenu={handleContextMenu}
-        className="w-full h-full p-2 bg-base"
+        className="w-full h-full p-2 bg-base overflow-hidden"
       />
     )
   }

@@ -16,6 +16,8 @@ import {
   Pause,
   Play,
   Search,
+  Shield,
+  ShieldOff,
   Trash2,
   WrapText,
   X
@@ -71,6 +73,8 @@ interface LogsToolbarProps {
   onToggleFollow: () => void
   paused: boolean
   onTogglePaused: () => void
+  maskSecrets: boolean
+  onToggleMaskSecrets: () => void
   onCopy: () => void
   onDownload: (format: 'log' | 'jsonl') => void
   onClear: () => void
@@ -131,6 +135,8 @@ export const LogsToolbar: React.FC<LogsToolbarProps> = ({
   onToggleFollow,
   paused,
   onTogglePaused,
+  maskSecrets,
+  onToggleMaskSecrets,
   onCopy,
   onDownload,
   onClear
@@ -450,6 +456,14 @@ export const LogsToolbar: React.FC<LogsToolbarProps> = ({
             </>
           )}
 
+          <Button
+            size="sm"
+            variant={maskSecrets ? 'primary' : 'ghost'}
+            onClick={onToggleMaskSecrets}
+            title={maskSecrets ? 'Secret masking enabled (click to show raw secrets)' : 'Secret masking disabled'}
+          >
+            {maskSecrets ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
+          </Button>
           <Button size="sm" variant="ghost" onClick={onCopy} title="Copy visible logs">
             <Copy className="w-3.5 h-3.5" />
           </Button>

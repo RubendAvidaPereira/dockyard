@@ -1,16 +1,20 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
   Copy,
+  Eye,
+  EyeOff,
   FolderOpen,
   HardDrive,
   HeartPulse,
   RefreshCw,
   Search,
+  Shield,
   Terminal
 } from 'lucide-react'
-import { queryKeys } from '@/hooks/useDockerQueries'
+import { MASK_BULLETS, REDACTED_VALUE, redactEnvEntry, redactJsonValue } from '@/domain/redaction'
+import { queryKeys, useSettings } from '@/hooks/useDockerQueries'
 import { useAppStore } from '@/app/store/appStore'
 import { Badge, Button } from '@/components/ui'
 
@@ -21,7 +25,11 @@ interface InspectTabProps {
 
 export const InspectTab: React.FC<InspectTabProps> = ({ containerId, isRunning }) => {
   const { addToast, openContainerFiles, openVolumeDetail } = useAppStore()
+  const { data: settings } = useSettings()
+  const maskSecrets = settings?.redactSecretsInUi ?? true
   const [search, setSearch] = useState('')
+  const [revealedEnvRows, setRevealedEnvRows] = useState<Set<number>>(() => new Set())
+  const [revealAllSecrets, setRevealAllSecrets] = useState(false)
 
   const { data, isLoading } = useQuery({
     queryKey: queryKeys.containerInspect(containerId),
@@ -55,7 +63,25 @@ export const InspectTab: React.FC<InspectTabProps> = ({ containerId, isRunning }
   const config = (data?.Config as { Env?: string[] } | undefined) ?? {}
   const envVars = config.Env ?? []
 
-  const jsonText = JSON.stringify(data ?? {}, null, 2)
+  const parsedEnv = useMemo(
+    () => envVars.map((env) => redactEnvEntry(env, MASK_BULLETS)),
+    [envVars]
+  )
+  const maskedEnvCount = useMemo(
+    () => parsedEnv.filter((item) => item.redacted).length,
+    [parsedEnv]
+  )
+
+  const redactedJsonOutcome = useMemo(
+    () => redactJsonValue(data ?? {}, REDACTED_VALUE),
+    [data]
+  )
+  const shouldMaskJson = maskSecrets && !revealAllSecrets && redactedJsonOutcome.count > 0
+  const jsonText = JSON.stringify(
+    shouldMaskJson ? redactedJsonOutcome.value : (data ?? {}),
+    null,
+    2
+  )
   const filteredJson = search.trim()
     ? jsonText
         .split('\n')
@@ -63,23 +89,85 @@ export const InspectTab: React.FC<InspectTabProps> = ({ containerId, isRunning }
         .join('\n')
     : jsonText
 
+  const toggleEnvRow = (idx: number): void => {
+    setRevealedEnvRows((prev) => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+  }
+
   return (
     <div className="p-6 space-y-5 overflow-y-auto h-full">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Environment Variables */}
         <div className="rounded-xl bg-surface border border-border p-4">
-          <h3 className="text-xs font-semibold text-primary mb-2">
-            Environment Variables ({envVars.length})
-          </h3>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-xs font-semibold text-primary">
+                Environment Variables ({envVars.length})
+              </h3>
+              {maskSecrets && maskedEnvCount > 0 && !revealAllSecrets && (
+                <Badge variant="accent">
+                  <Shield className="w-2.5 h-2.5" />
+                  {maskedEnvCount} masked
+                </Badge>
+              )}
+            </div>
+            {maskSecrets && maskedEnvCount > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setRevealAllSecrets((v) => !v)
+                  setRevealedEnvRows(new Set())
+                }}
+              >
+                {revealAllSecrets ? (
+                  <>
+                    <EyeOff className="w-3 h-3" />
+                    Mask secrets
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-3 h-3" />
+                    Reveal all
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
           <div className="max-h-52 overflow-y-auto space-y-1 font-mono text-xs">
-            {envVars.length === 0 ? (
+            {parsedEnv.length === 0 ? (
               <div className="text-secondary">None</div>
             ) : (
-              envVars.map((env, i) => (
-                <div key={i} className="text-primary/90 break-all py-0.5 border-b border-border/40">
-                  {env}
-                </div>
-              ))
+              parsedEnv.map((item, i) => {
+                const isRowRevealed = !maskSecrets || revealAllSecrets || revealedEnvRows.has(i)
+                const displayLine = item.redacted && !isRowRevealed ? item.formatted : item.raw
+                return (
+                  <div
+                    key={i}
+                    className="flex items-center justify-between gap-2 text-primary/90 break-all py-0.5 border-b border-border/40"
+                  >
+                    <span className="min-w-0 flex-1">{displayLine}</span>
+                    {maskSecrets && item.redacted && !revealAllSecrets && (
+                      <button
+                        type="button"
+                        onClick={() => toggleEnvRow(i)}
+                        title={isRowRevealed ? 'Mask value' : 'Reveal secret value'}
+                        className="p-0.5 rounded text-secondary hover:text-primary hover:bg-elevated shrink-0"
+                      >
+                        {isRowRevealed ? (
+                          <EyeOff className="w-3 h-3" />
+                        ) : (
+                          <Eye className="w-3 h-3" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                )
+              })
             )}
           </div>
         </div>
@@ -253,27 +341,59 @@ export const InspectTab: React.FC<InspectTabProps> = ({ containerId, isRunning }
 
       {/* Raw JSON */}
       <div className="rounded-xl bg-surface border border-border overflow-hidden">
-        <div className="px-4 py-2.5 bg-sidebar/60 border-b border-border flex items-center justify-between gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-secondary absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter JSON lines..."
-              className="pl-8 pr-3 py-1 text-xs rounded-lg bg-base border border-border text-primary placeholder:text-secondary focus:outline-none w-56"
-            />
+        <div className="px-4 py-2.5 bg-sidebar/60 border-b border-border flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-secondary absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter JSON lines..."
+                className="pl-8 pr-3 py-1 text-xs rounded-lg bg-base border border-border text-primary placeholder:text-secondary focus:outline-none w-56"
+              />
+            </div>
+            {shouldMaskJson && (
+              <Badge variant="accent">
+                <Shield className="w-2.5 h-2.5" />
+                Secrets masked
+              </Badge>
+            )}
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={async () => {
-              await navigator.clipboard.writeText(jsonText)
-              addToast({ title: 'Inspect JSON copied', variant: 'success' })
-            }}
-          >
-            <Copy className="w-3.5 h-3.5" />
-            Copy JSON
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {maskSecrets && redactedJsonOutcome.count > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setRevealAllSecrets((v) => !v)}
+              >
+                {revealAllSecrets ? (
+                  <>
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Mask secrets
+                  </>
+                ) : (
+                  <>
+                    <Eye className="w-3.5 h-3.5" />
+                    Reveal
+                  </>
+                )}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={async () => {
+                await navigator.clipboard.writeText(jsonText)
+                addToast({
+                  title: shouldMaskJson ? 'Redacted JSON copied' : 'Inspect JSON copied',
+                  variant: 'success'
+                })
+              }}
+            >
+              <Copy className="w-3.5 h-3.5" />
+              Copy JSON
+            </Button>
+          </div>
         </div>
         <pre className="p-4 text-xs font-mono text-primary/90 overflow-x-auto max-h-[420px]">
           {filteredJson}

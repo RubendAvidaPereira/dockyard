@@ -1,10 +1,17 @@
 import { create } from 'zustand'
 import type {
   DockerEventMessage,
+  EngineUpdateAction,
+  EngineUpdateCheckResult,
+  EngineUpdateStage,
   ThemeMode,
   UpdateCheckResult,
   UpdateProgressEvent
 } from '@/domain/types'
+
+export type EngineUpdateCheckStatus = 'idle' | 'checking' | 'available' | 'up-to-date' | 'error'
+
+const MAX_ENGINE_UPDATE_OUTPUT_CHARS = 64 * 1024
 
 export type UpdateStatus =
   | 'idle'
@@ -17,6 +24,7 @@ export type UpdateStatus =
 
 export type NavSection =
   | 'dashboard'
+  | 'hosts'
   | 'containers'
   | 'stacks'
   | 'logs'
@@ -61,6 +69,7 @@ interface AppState {
   logsTarget: LogsTarget | null
   settingsSectionTarget: string | null
   pendingHostTerminalProfileId: string | null
+  pendingHostTerminalCommand: string | null
   activeHostTerminalCount: number
   updateStatus: UpdateStatus
   updateInfo: UpdateCheckResult | null
@@ -68,12 +77,21 @@ interface AppState {
   updateError: string | null
   updateModalOpen: boolean
   lastUpdateCheckedAt: number | null
+  engineUpdateStatus: EngineUpdateCheckStatus
+  engineUpdateInfo: EngineUpdateCheckResult | null
+  engineUpdateStage: EngineUpdateStage
+  engineUpdateAction: EngineUpdateAction
+  engineUpdateOutput: string
+  engineUpdateError: string | null
+  engineUpdateModalOpen: boolean
+  lastEngineUpdateCheckedAt: number | null
 
   setActiveNav: (nav: NavSection) => void
   openSettingsSection: (sectionId: string) => void
   clearSettingsSectionTarget: () => void
-  openHostTerminal: (profileId?: string) => void
+  openHostTerminal: (profileId?: string, command?: string) => void
   clearPendingHostTerminalProfile: () => void
+  clearPendingHostTerminalCommand: () => void
   setActiveHostTerminalCount: (count: number) => void
   openLogs: (target?: LogsTarget) => void
   clearLogsTarget: () => void
@@ -101,6 +119,18 @@ interface AppState {
     lastUpdateCheckedAt?: number | null
   }) => void
   setUpdateModalOpen: (open: boolean) => void
+  setEngineUpdateState: (patch: {
+    engineUpdateStatus?: EngineUpdateCheckStatus
+    engineUpdateInfo?: EngineUpdateCheckResult | null
+    engineUpdateStage?: EngineUpdateStage
+    engineUpdateAction?: EngineUpdateAction
+    engineUpdateOutput?: string
+    engineUpdateError?: string | null
+    lastEngineUpdateCheckedAt?: number | null
+  }) => void
+  appendEngineUpdateOutput: (chunk: string) => void
+  resetEngineUpdateForTarget: () => void
+  setEngineUpdateModalOpen: (open: boolean) => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -121,6 +151,7 @@ export const useAppStore = create<AppState>((set) => ({
   logsTarget: null,
   settingsSectionTarget: null,
   pendingHostTerminalProfileId: null,
+  pendingHostTerminalCommand: null,
   activeHostTerminalCount: 0,
   updateStatus: 'idle',
   updateInfo: null,
@@ -128,6 +159,14 @@ export const useAppStore = create<AppState>((set) => ({
   updateError: null,
   updateModalOpen: false,
   lastUpdateCheckedAt: null,
+  engineUpdateStatus: 'idle',
+  engineUpdateInfo: null,
+  engineUpdateStage: 'idle',
+  engineUpdateAction: 'upgrade',
+  engineUpdateOutput: '',
+  engineUpdateError: null,
+  engineUpdateModalOpen: false,
+  lastEngineUpdateCheckedAt: null,
 
   setActiveNav: (activeNav) =>
     set({
@@ -144,15 +183,17 @@ export const useAppStore = create<AppState>((set) => ({
       settingsSectionTarget: sectionId
     }),
   clearSettingsSectionTarget: () => set({ settingsSectionTarget: null }),
-  openHostTerminal: (profileId) =>
+  openHostTerminal: (profileId, command) =>
     set({
       activeNav: 'terminal',
       selectedContainerId: null,
       selectedVolumeName: null,
       settingsSectionTarget: null,
-      pendingHostTerminalProfileId: profileId ?? null
+      pendingHostTerminalProfileId: profileId ?? null,
+      pendingHostTerminalCommand: command ?? null
     }),
   clearPendingHostTerminalProfile: () => set({ pendingHostTerminalProfileId: null }),
+  clearPendingHostTerminalCommand: () => set({ pendingHostTerminalCommand: null }),
   setActiveHostTerminalCount: (activeHostTerminalCount) => set({ activeHostTerminalCount }),
   openLogs: (target) =>
     set({
@@ -226,5 +267,26 @@ export const useAppStore = create<AppState>((set) => ({
       recentEvents: [event, ...s.recentEvents].slice(0, 60)
     })),
   setUpdateState: (patch) => set((s) => ({ ...s, ...patch })),
-  setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen })
+  setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),
+  setEngineUpdateState: (patch) => set((s) => ({ ...s, ...patch })),
+  appendEngineUpdateOutput: (chunk) =>
+    set((s) => {
+      const combined = s.engineUpdateOutput + chunk
+      const trimmed =
+        combined.length > MAX_ENGINE_UPDATE_OUTPUT_CHARS
+          ? combined.slice(combined.length - MAX_ENGINE_UPDATE_OUTPUT_CHARS)
+          : combined
+      return { engineUpdateOutput: trimmed }
+    }),
+  resetEngineUpdateForTarget: () =>
+    set({
+      engineUpdateStatus: 'idle',
+      engineUpdateInfo: null,
+      engineUpdateStage: 'idle',
+      engineUpdateAction: 'upgrade',
+      engineUpdateOutput: '',
+      engineUpdateError: null,
+      lastEngineUpdateCheckedAt: null
+    }),
+  setEngineUpdateModalOpen: (engineUpdateModalOpen) => set({ engineUpdateModalOpen })
 }))

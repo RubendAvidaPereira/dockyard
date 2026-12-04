@@ -38,6 +38,10 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const sessionIdRef = useRef<string | null>(null)
+  const themeRef = useRef(resolvedTheme)
+  const prevInitialWorkdirRef = useRef(initialWorkdir)
+  const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null)
+  const fitRafRef = useRef<number | null>(null)
 
   const [reconnectKey, setReconnectKey] = useState(0)
   const [shell, setShell] = useState('auto')
@@ -46,28 +50,40 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
   const userError = mode === 'container' ? validateContainerTerminalUser(user) : null
 
   useEffect(() => {
-    if (initialWorkdir !== undefined) {
+    themeRef.current = resolvedTheme
+    if (termRef.current) {
+      termRef.current.options.theme = getXTermTheme(resolvedTheme)
+    }
+  }, [resolvedTheme])
+
+  useEffect(() => {
+    if (prevInitialWorkdirRef.current !== initialWorkdir) {
+      prevInitialWorkdirRef.current = initialWorkdir
       setWorkdir(initialWorkdir || '')
       setReconnectKey((k) => k + 1)
     }
   }, [initialWorkdir])
 
   useEffect(() => {
-    if (!isAvailable || !hostRef.current) return
+    const container = hostRef.current
+    if (!isAvailable || !container) return
 
     const term = new XTerm({
       cursorBlink: true,
       fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
       fontSize: 13,
-      theme: getXTermTheme(resolvedTheme)
+      theme: getXTermTheme(themeRef.current)
     })
 
     const fitAddon = new FitAddon()
     term.loadAddon(fitAddon)
-    term.open(hostRef.current)
-    fitAddon.fit()
+    term.open(container)
+    if (container.clientWidth > 0 && container.clientHeight > 0) {
+      fitAddon.fit()
+    }
     term.focus()
     termRef.current = term
+    lastSentSizeRef.current = null
 
     let cancelled = false
 
@@ -90,13 +106,33 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
       }
     })
 
-    const resizeObserver = new ResizeObserver(() => {
-      fitAddon.fit()
-      if (sessionIdRef.current) {
+    const syncSize = (): void => {
+      if (container.clientWidth <= 0 || container.clientHeight <= 0) return
+      const proposed = fitAddon.proposeDimensions()
+      if (!proposed || proposed.cols < 2 || proposed.rows < 2) return
+      if (proposed.cols !== term.cols || proposed.rows !== term.rows) {
+        term.resize(proposed.cols, proposed.rows)
+      }
+      const prev = lastSentSizeRef.current
+      if (
+        sessionIdRef.current &&
+        (!prev || prev.cols !== term.cols || prev.rows !== term.rows)
+      ) {
+        lastSentSizeRef.current = { cols: term.cols, rows: term.rows }
         window.harbor.resizeExec(sessionIdRef.current, term.cols, term.rows)
       }
+    }
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (fitRafRef.current !== null) {
+        cancelAnimationFrame(fitRafRef.current)
+      }
+      fitRafRef.current = requestAnimationFrame(() => {
+        fitRafRef.current = null
+        syncSize()
+      })
     })
-    resizeObserver.observe(hostRef.current)
+    resizeObserver.observe(container)
 
     if (mode === 'container' && userError) {
       term.writeln(
@@ -113,20 +149,23 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
       }
     }
 
+    const initialCols = term.cols
+    const initialRows = term.rows
+
     const startPromise =
       mode === 'container'
         ? window.harbor.startExec({
             containerId: targetId,
-            cols: term.cols,
-            rows: term.rows,
+            cols: initialCols,
+            rows: initialRows,
             shell,
             workdir: workdir.trim() || undefined,
             user: user.trim() || undefined
           })
         : window.harbor.startVolumeExec({
             volumeName: targetId,
-            cols: term.cols,
-            rows: term.rows,
+            cols: initialCols,
+            rows: initialRows,
             subpath: workdir.trim() || '/'
           })
 
@@ -136,6 +175,8 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
           void window.harbor.stopExec(sessionId)
         } else {
           sessionIdRef.current = sessionId
+          lastSentSizeRef.current = { cols: initialCols, rows: initialRows }
+          syncSize()
         }
       })
       .catch((err) => {
@@ -146,6 +187,11 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
 
     return () => {
       cancelled = true
+      if (fitRafRef.current !== null) {
+        cancelAnimationFrame(fitRafRef.current)
+        fitRafRef.current = null
+      }
+      lastSentSizeRef.current = null
       if (sessionIdRef.current) {
         void window.harbor.stopExec(sessionIdRef.current)
         sessionIdRef.current = null
@@ -157,7 +203,7 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
       term.dispose()
       termRef.current = null
     }
-  }, [mode, targetId, isAvailable, resolvedTheme, reconnectKey, shell, workdir, user, userError])
+  }, [mode, targetId, isAvailable, reconnectKey, shell, workdir, user, userError])
 
   const sendQuickCommand = (cmd: string): void => {
     if (sessionIdRef.current) {
@@ -290,7 +336,7 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
           </Button>
         </div>
       </div>
-      <div ref={hostRef} className="flex-1 min-h-0 p-2 bg-base" />
+      <div ref={hostRef} className="flex-1 min-h-0 p-2 bg-base overflow-hidden" />
     </div>
   )
 }

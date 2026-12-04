@@ -1,4 +1,4 @@
-export type ConnectionMode = 'auto' | 'windows' | 'wsl' | 'unix' | 'custom'
+export type ConnectionMode = 'auto' | 'windows' | 'wsl' | 'unix' | 'ssh' | 'custom'
 
 export interface PlatformInfo {
   os: 'windows' | 'linux' | 'macos' | string
@@ -7,10 +7,55 @@ export interface PlatformInfo {
   displayServer?: string
 }
 
+export type SshAuthMethod = 'key' | 'password'
+
+export interface SshEngineTarget {
+  id: string
+  name: string
+  url: string
+  authMethod?: SshAuthMethod
+  identityFile?: string
+  remoteSocket?: string
+  hasSavedPassword?: boolean
+}
+
+export interface SshConfigHostInfo {
+  alias: string
+  hostName?: string
+  user?: string
+  port?: number
+  identityFile?: string
+}
+
+export interface SshTargetTestRequest {
+  url: string
+  authMethod?: SshAuthMethod
+  identityFile?: string
+  remoteSocket?: string
+  password?: string
+  targetId?: string
+}
+
+export interface SshTargetTestResult {
+  ok: boolean
+  serverVersion?: string
+  os?: string
+  architecture?: string
+  resolvedEndpoint?: string
+  error?: string
+  hint?: string
+}
+
 export interface DockerConnectionConfig {
   mode: ConnectionMode
   wslDistro?: string
   customHost?: string
+  sshTargetId?: string
+  sshHost?: string
+  sshAuthMethod?: SshAuthMethod
+  sshIdentityFile?: string
+  sshRemoteSocket?: string
+  sshPassword?: string
 }
 
 export interface WslDistroInfo {
@@ -26,8 +71,9 @@ export interface DockerEngineStatus {
   connecting?: boolean
   targetLabel: string
   mode: ConnectionMode
-  resolvedTarget: 'windows' | 'wsl' | 'unix' | 'custom' | 'none'
+  resolvedTarget: 'windows' | 'wsl' | 'unix' | 'ssh' | 'custom' | 'none'
   wslDistro?: string
+  sshTargetId?: string
   endpoint: string
   error?: string
   hint?: string
@@ -80,6 +126,123 @@ export interface RestartDaemonResult {
   warning?: string
   error?: string
   engineStatus?: DockerEngineStatus
+}
+
+export type EnginePackageManager =
+  | 'apt'
+  | 'dnf'
+  | 'yum'
+  | 'pacman'
+  | 'apk'
+  | 'zypper'
+  | 'snap'
+  | 'docker-desktop'
+  | 'windows-service'
+  | 'static-binary'
+  | 'unknown'
+
+export type EnginePackageFlavor =
+  | 'docker-ce'
+  | 'docker-io'
+  | 'moby-engine'
+  | 'rootless'
+  | 'docker-desktop'
+  | 'windows-native'
+  | 'unknown'
+
+export type EngineUpgradeCapability =
+  | 'automatic'
+  | 'terminal-assisted'
+  | 'manual-only'
+  | 'managed-externally'
+
+export type EngineUpdateSeverity = 'patch' | 'minor' | 'major'
+
+export type EngineUpdateStage =
+  | 'idle'
+  | 'preflight'
+  | 'refreshing-repos'
+  | 'migrating-repo'
+  | 'upgrading'
+  | 'restarting'
+  | 'reconnecting'
+  | 'verifying'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export type EngineUpdateAction = 'upgrade' | 'migrate-docker-ce'
+
+export interface EngineInstalledPackage {
+  name: string
+  installedVersion: string
+  candidateVersion?: string
+}
+
+export interface EngineUpdateCheckResult {
+  targetKey: string
+  targetLabel: string
+  resolvedTarget: DockerEngineStatus['resolvedTarget']
+  currentVersion: string
+  latestVersion?: string
+  repoCandidateVersion?: string
+  updateAvailable: boolean
+  repoUpdateAvailable: boolean
+  isRecentRelease: boolean
+  severity?: EngineUpdateSeverity
+  packageManager: EnginePackageManager
+  packageFlavor: EnginePackageFlavor
+  capability: EngineUpgradeCapability
+  canMigrateToDockerCe: boolean
+  migrationCommand?: string
+  installedPackages: EngineInstalledPackage[]
+  runningContainers: number
+  liveRestoreEnabled: boolean
+  recommendedCommand?: string
+  hostTerminalProfileId?: string
+  releaseNotes?: string
+  releaseUrl: string
+  publishedAt?: string
+  warning?: string
+  error?: string
+  checkedAtMs: number
+}
+
+export interface EngineUpdateStartRequest {
+  expectedTargetKey: string
+  action?: EngineUpdateAction
+  includeCompanionPackages?: boolean
+}
+
+export interface EngineUpdateOutputChunk {
+  opId: string
+  stream: string
+  text: string
+  timestamp: number
+}
+
+export interface EngineUpdateStatusEvent {
+  opId: string
+  targetKey: string
+  action: EngineUpdateAction
+  stage: EngineUpdateStage
+  message?: string
+  previousVersion?: string
+  newVersion?: string
+  error?: string
+  engineStatus?: DockerEngineStatus
+}
+
+export interface EngineUpdateRuntimeSnapshot {
+  running: boolean
+  opId?: string
+  targetKey?: string
+  action: EngineUpdateAction
+  stage: EngineUpdateStage
+  output: string
+  previousVersion?: string
+  newVersion?: string
+  error?: string
 }
 
 export interface SystemInfo {
@@ -515,7 +678,7 @@ export interface CliCommandInfo {
   targetLabel: string
 }
 
-export type HostShellKind = 'windows' | 'wsl' | 'linux'
+export type HostShellKind = 'windows' | 'wsl' | 'linux' | 'ssh'
 
 export interface HostShellProfile {
   id: string
@@ -525,6 +688,10 @@ export interface HostShellProfile {
   subtitle?: string
   wslDistro?: string
   wslState?: string
+  sshTargetId?: string
+  sshUrl?: string
+  sshAuthMethod?: SshAuthMethod
+  sshIdentityFile?: string
   isDefault: boolean
 }
 
@@ -584,6 +751,9 @@ export interface McpSettings {
   enabled: boolean
   port: number
   authToken?: string
+  safeMode?: boolean
+  redactSecrets?: boolean
+  approvalTimeoutSecs?: number
 }
 
 export interface McpServerStatus {
@@ -592,11 +762,41 @@ export interface McpServerStatus {
   port: number
   url: string
   authEnabled: boolean
+  safeMode?: boolean
+  redactSecrets?: boolean
+  pendingApprovals?: number
   error?: string
+}
+
+export type McpRiskSeverity = 'critical' | 'high' | 'medium'
+
+export type McpApprovalStatus = 'pending' | 'approved' | 'denied' | 'timed-out' | 'cancelled'
+
+export interface McpApprovalRequest {
+  id: string
+  toolName: string
+  category: string
+  severity: McpRiskSeverity
+  summary: string
+  impact: string
+  arguments: Record<string, unknown> | unknown
+  targetLabel: string
+  isRemoteTarget: boolean
+  createdAtMs: number
+  expiresAtMs: number
+}
+
+export interface McpApprovalResolution {
+  id: string
+  toolName: string
+  status: McpApprovalStatus
+  reason?: string
+  resolvedAtMs: number
 }
 
 export interface AppSettings {
   connection: DockerConnectionConfig
+  sshTargets?: SshEngineTarget[]
   theme: ThemeMode
   logBufferLimit: number
   mcp: McpSettings
@@ -606,6 +806,15 @@ export interface AppSettings {
   trayNotifications?: boolean
   volumeHelperImage?: string
   autoCheckUpdates?: boolean
+  autoCheckEngineUpdates?: boolean
+  autoUpdateEngine?: boolean
+  dismissedEngineVersions?: Record<string, string>
+  redactSecretsInUi?: boolean
+}
+
+export type AppSettingsPatch = Omit<Partial<AppSettings>, 'mcp' | 'connection'> & {
+  connection?: Partial<DockerConnectionConfig>
+  mcp?: Partial<McpSettings>
 }
 
 export type UpdateInstallMode = 'in-app' | 'portable' | 'manual'
@@ -755,11 +964,21 @@ export interface HarborApi {
   getEngineStatsSnapshot: () => Promise<EngineStatsSnapshot>
   switchEngine: (config: DockerConnectionConfig) => Promise<DockerEngineStatus>
   listWslDistros: () => Promise<WslDistroInfo[]>
+  listSshConfigHosts: () => Promise<SshConfigHostInfo[]>
+  testSshTarget: (req: SshTargetTestRequest) => Promise<SshTargetTestResult>
+  setSshTargetPassword: (targetId: string, password: string, remember: boolean) => Promise<void>
+  clearSshTargetPassword: (targetId: string) => Promise<void>
   getDaemonConfig: (wslDistro?: string) => Promise<DaemonConfigInfo>
   saveDaemonConfig: (req: SaveDaemonConfigRequest) => Promise<SaveDaemonConfigResult>
   restartDaemon: (wslDistro?: string) => Promise<RestartDaemonResult>
   onDockerEvent: (cb: (event: DockerEventMessage) => void) => () => void
   onEngineStatusChanged: (cb: (status: DockerEngineStatus) => void) => () => void
+  checkEngineUpdate: (refreshRepo?: boolean) => Promise<EngineUpdateCheckResult>
+  startEngineUpdate: (req: EngineUpdateStartRequest) => Promise<string>
+  getEngineUpdateState: () => Promise<EngineUpdateRuntimeSnapshot>
+  dismissEngineUpdateVersion: (targetKey: string, version?: string) => Promise<AppSettings>
+  onEngineUpdateOutput: (cb: (chunk: EngineUpdateOutputChunk) => void) => () => void
+  onEngineUpdateStatus: (cb: (event: EngineUpdateStatusEvent) => void) => () => void
 
   // Containers
   listContainers: () => Promise<ContainerSummary[]>
@@ -908,9 +1127,17 @@ export interface HarborApi {
   // Settings & Window
   getPlatformInfo: () => Promise<PlatformInfo>
   getSettings: () => Promise<AppSettings>
-  updateSettings: (partial: Partial<AppSettings>) => Promise<AppSettings>
+  updateSettings: (partial: AppSettingsPatch) => Promise<AppSettings>
   getMcpStatus: () => Promise<McpServerStatus>
   generateMcpToken: () => Promise<string>
+  listMcpApprovals: () => Promise<McpApprovalRequest[]>
+  respondMcpApproval: (
+    id: string,
+    approved: boolean,
+    reason?: string
+  ) => Promise<McpApprovalResolution>
+  onMcpApprovalRequested: (cb: (req: McpApprovalRequest) => void) => () => void
+  onMcpApprovalResolved: (cb: (res: McpApprovalResolution) => void) => () => void
   notifyThemeChanged: (resolvedTheme: 'dark' | 'light') => void
   openExternal: (url: string) => Promise<void>
 
@@ -925,6 +1152,7 @@ export interface HarborApi {
   revealHostPath: (hostPath: string) => Promise<void>
   pickUploadFile: (allowDirectory?: boolean) => Promise<string | null>
   pickSavePath: (defaultName: string) => Promise<string | null>
+  pickSshKeyFile: () => Promise<string | null>
 
   // Host PC CLI
   listHostShellProfiles: () => Promise<HostShellProfile[]>
