@@ -128,6 +128,123 @@ export interface RestartDaemonResult {
   engineStatus?: DockerEngineStatus
 }
 
+export type EnginePackageManager =
+  | 'apt'
+  | 'dnf'
+  | 'yum'
+  | 'pacman'
+  | 'apk'
+  | 'zypper'
+  | 'snap'
+  | 'docker-desktop'
+  | 'windows-service'
+  | 'static-binary'
+  | 'unknown'
+
+export type EnginePackageFlavor =
+  | 'docker-ce'
+  | 'docker-io'
+  | 'moby-engine'
+  | 'rootless'
+  | 'docker-desktop'
+  | 'windows-native'
+  | 'unknown'
+
+export type EngineUpgradeCapability =
+  | 'automatic'
+  | 'terminal-assisted'
+  | 'manual-only'
+  | 'managed-externally'
+
+export type EngineUpdateSeverity = 'patch' | 'minor' | 'major'
+
+export type EngineUpdateStage =
+  | 'idle'
+  | 'preflight'
+  | 'refreshing-repos'
+  | 'migrating-repo'
+  | 'upgrading'
+  | 'restarting'
+  | 'reconnecting'
+  | 'verifying'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export type EngineUpdateAction = 'upgrade' | 'migrate-docker-ce'
+
+export interface EngineInstalledPackage {
+  name: string
+  installedVersion: string
+  candidateVersion?: string
+}
+
+export interface EngineUpdateCheckResult {
+  targetKey: string
+  targetLabel: string
+  resolvedTarget: DockerEngineStatus['resolvedTarget']
+  currentVersion: string
+  latestVersion?: string
+  repoCandidateVersion?: string
+  updateAvailable: boolean
+  repoUpdateAvailable: boolean
+  isRecentRelease: boolean
+  severity?: EngineUpdateSeverity
+  packageManager: EnginePackageManager
+  packageFlavor: EnginePackageFlavor
+  capability: EngineUpgradeCapability
+  canMigrateToDockerCe: boolean
+  migrationCommand?: string
+  installedPackages: EngineInstalledPackage[]
+  runningContainers: number
+  liveRestoreEnabled: boolean
+  recommendedCommand?: string
+  hostTerminalProfileId?: string
+  releaseNotes?: string
+  releaseUrl: string
+  publishedAt?: string
+  warning?: string
+  error?: string
+  checkedAtMs: number
+}
+
+export interface EngineUpdateStartRequest {
+  expectedTargetKey: string
+  action?: EngineUpdateAction
+  includeCompanionPackages?: boolean
+}
+
+export interface EngineUpdateOutputChunk {
+  opId: string
+  stream: string
+  text: string
+  timestamp: number
+}
+
+export interface EngineUpdateStatusEvent {
+  opId: string
+  targetKey: string
+  action: EngineUpdateAction
+  stage: EngineUpdateStage
+  message?: string
+  previousVersion?: string
+  newVersion?: string
+  error?: string
+  engineStatus?: DockerEngineStatus
+}
+
+export interface EngineUpdateRuntimeSnapshot {
+  running: boolean
+  opId?: string
+  targetKey?: string
+  action: EngineUpdateAction
+  stage: EngineUpdateStage
+  output: string
+  previousVersion?: string
+  newVersion?: string
+  error?: string
+}
+
 export interface SystemInfo {
   name: string
   serverVersion: string
@@ -689,6 +806,9 @@ export interface AppSettings {
   trayNotifications?: boolean
   volumeHelperImage?: string
   autoCheckUpdates?: boolean
+  autoCheckEngineUpdates?: boolean
+  autoUpdateEngine?: boolean
+  dismissedEngineVersions?: Record<string, string>
   redactSecretsInUi?: boolean
 }
 

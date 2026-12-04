@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{DockerConnectionConfig, DockerConnectionConfigPatch, SshEngineTarget};
@@ -93,6 +95,12 @@ pub struct AppSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_check_updates: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_check_engine_updates: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_update_engine: Option<bool>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub dismissed_engine_versions: HashMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub redact_secrets_in_ui: Option<bool>,
 }
 
@@ -110,6 +118,9 @@ impl Default for AppSettings {
             tray_notifications: Some(true),
             volume_helper_image: Some("auto".to_string()),
             auto_check_updates: Some(true),
+            auto_check_engine_updates: Some(true),
+            auto_update_engine: Some(false),
+            dismissed_engine_versions: HashMap::new(),
             redact_secrets_in_ui: Some(true),
         }
     }
@@ -129,6 +140,9 @@ pub struct AppSettingsPatch {
     pub tray_notifications: Option<bool>,
     pub volume_helper_image: Option<String>,
     pub auto_check_updates: Option<bool>,
+    pub auto_check_engine_updates: Option<bool>,
+    pub auto_update_engine: Option<bool>,
+    pub dismissed_engine_versions: Option<HashMap<String, String>>,
     pub redact_secrets_in_ui: Option<bool>,
 }
 

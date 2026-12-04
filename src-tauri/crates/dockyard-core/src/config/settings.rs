@@ -1,5 +1,5 @@
 use rand::RngCore;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -136,11 +136,38 @@ pub fn load_settings() -> AppSettings {
     if let Some(v) = val.get("autoCheckUpdates").and_then(|v| v.as_bool()) {
         settings.auto_check_updates = Some(v);
     }
+    if let Some(v) = val.get("autoCheckEngineUpdates").and_then(|v| v.as_bool()) {
+        settings.auto_check_engine_updates = Some(v);
+    }
+    if let Some(v) = val.get("autoUpdateEngine").and_then(|v| v.as_bool()) {
+        settings.auto_update_engine = Some(v);
+    }
+    if let Some(map_val) = val.get("dismissedEngineVersions") {
+        if let Ok(parsed) = serde_json::from_value::<HashMap<String, String>>(map_val.clone()) {
+            settings.dismissed_engine_versions = normalize_dismissed_engine_versions(parsed);
+        }
+    }
     if let Some(v) = val.get("redactSecretsInUi").and_then(|v| v.as_bool()) {
         settings.redact_secrets_in_ui = Some(v);
     }
 
     settings
+}
+
+fn normalize_dismissed_engine_versions(
+    map: HashMap<String, String>,
+) -> HashMap<String, String> {
+    map.into_iter()
+        .filter_map(|(k, v)| {
+            let key = k.trim().to_string();
+            let val = v.trim().to_string();
+            if key.is_empty() || val.is_empty() {
+                None
+            } else {
+                Some((key, val))
+            }
+        })
+        .collect()
 }
 
 fn clean_opt(val: Option<String>) -> Option<String> {
@@ -283,6 +310,15 @@ pub fn save_settings(partial: AppSettingsPatch) -> Result<AppSettings, String> {
     if let Some(v) = partial.auto_check_updates {
         next.auto_check_updates = Some(v);
     }
+    if let Some(v) = partial.auto_check_engine_updates {
+        next.auto_check_engine_updates = Some(v);
+    }
+    if let Some(v) = partial.auto_update_engine {
+        next.auto_update_engine = Some(v);
+    }
+    if let Some(map) = partial.dismissed_engine_versions {
+        next.dismissed_engine_versions = normalize_dismissed_engine_versions(map);
+    }
     if let Some(v) = partial.redact_secrets_in_ui {
         next.redact_secrets_in_ui = Some(v);
     }
@@ -322,6 +358,9 @@ mod tests {
         assert_eq!(initial.minimize_to_tray_on_close, Some(true));
         assert_eq!(initial.tray_notifications, Some(true));
         assert_eq!(initial.auto_check_updates, Some(true));
+        assert_eq!(initial.auto_check_engine_updates, Some(true));
+        assert_eq!(initial.auto_update_engine, Some(false));
+        assert!(initial.dismissed_engine_versions.is_empty());
 
         let token = generate_mcp_auth_token();
         assert_eq!(token.len(), 48);
@@ -473,6 +512,45 @@ mod tests {
         assert!(!reloaded.mcp.safe_mode);
         assert!(!reloaded.mcp.redact_secrets);
         assert_eq!(reloaded.mcp.approval_timeout_secs, MIN_MCP_APPROVAL_TIMEOUT_SECS);
+
+        clear_user_data_dir();
+    }
+
+    #[test]
+    fn engine_update_settings_roundtrip_and_normalization() {
+        let _guard = USER_DATA_DIR_TEST_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        set_user_data_dir(tmp.path().to_path_buf());
+
+        let mut dismissed = HashMap::new();
+        dismissed.insert(" wsl:Ubuntu ".to_string(), " 28.1.0 ".to_string());
+        dismissed.insert("   ".to_string(), "28.1.0".to_string());
+        dismissed.insert("ssh:prod".to_string(), "  ".to_string());
+
+        let saved = save_settings(AppSettingsPatch {
+            auto_check_engine_updates: Some(false),
+            auto_update_engine: Some(true),
+            dismissed_engine_versions: Some(dismissed),
+            ..Default::default()
+        })
+        .unwrap();
+
+        assert_eq!(saved.auto_check_engine_updates, Some(false));
+        assert_eq!(saved.auto_update_engine, Some(true));
+        assert_eq!(saved.dismissed_engine_versions.len(), 1);
+        assert_eq!(
+            saved.dismissed_engine_versions.get("wsl:Ubuntu").map(String::as_str),
+            Some("28.1.0")
+        );
+
+        let reloaded = load_settings();
+        assert_eq!(reloaded.auto_check_engine_updates, Some(false));
+        assert_eq!(reloaded.auto_update_engine, Some(true));
+        assert_eq!(reloaded.dismissed_engine_versions.len(), 1);
+        assert_eq!(
+            reloaded.dismissed_engine_versions.get("wsl:Ubuntu").map(String::as_str),
+            Some("28.1.0")
+        );
 
         clear_user_data_dir();
     }
