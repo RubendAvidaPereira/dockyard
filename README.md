@@ -39,7 +39,7 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
 - **Minimal footprint:** Starts in a fraction of a second, idles quietly in the system tray, and ships as a small installer or standalone portable archive.
 - **Direct WSL2 support (no Docker Desktop required):** Connects straight to `dockerd` inside any WSL2 Linux distribution, automatically discovering and waking distros in the background without flashing console windows.
 - **Complete day-to-day workflow:** Manage containers, Compose stacks, live logs, terminals, container and volume filesystems, images, networks, and `daemon.json` from one clean interface.
-- **Built-in MCP server:** Optionally expose 79 Docker tools over HTTP or stdio so AI assistants like Claude Desktop, Cursor, and Windsurf can inspect containers, triage logs, and manage stacks alongside you.
+- **Built-in MCP server:** Optionally expose 80 Docker tools over HTTP or stdio so AI assistants like Claude Desktop, Cursor, and Windsurf can inspect containers, triage logs, and manage stacks alongside you.
 
 ---
 
@@ -49,7 +49,7 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
 | --- | --- | --- | --- | --- |
 | **Architecture** | Native Rust + Tauri v2 | Electron + Managed VM | Electron | Web UI (Docker container) |
 | **Direct WSL2 `dockerd`** | Native auto-discovery & wake | Uses its own WSL2 distro | Podman machine VM | Manual socket mount |
-| **Built-in AI / MCP Server** | 79 tools (HTTP & stdio) | — | — | — |
+| **Built-in AI / MCP Server** | 80 tools (HTTP & stdio) | — | — | — |
 | **Portable Mode** | Yes (`portable.flag`) | — | — | — |
 | **Telemetry** | None | Optional / default on | Optional | Optional |
 | **License** | MIT (Free for all use) | Proprietary (Paid for larger orgs) | Apache 2.0 | CE / Paid Business |
@@ -62,6 +62,7 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
 - **Automatic target detection:** Connects to the Windows Docker pipe, installed WSL2 distributions, or `/var/run/docker.sock` on Linux out of the box.
 - **Built-in `ssh://` & remote endpoints:** Connect directly to remote VPS Docker Engines over built-in `ssh://` tunnels (using SSH keys / `~/.ssh/config` or username & password) alongside `npipe://`, `unix://`, `tcp://`, `http://`, and `https://` endpoints from the **Hosts** tab or titlebar switcher.
 - **`daemon.json` editor:** Edit Windows, WSL2, or Linux Docker daemon configurations with live JSON validation, automatic `.bak` backups, and one-click daemon restarts.
+- **Docker Engine updates:** Automatically check for recent Docker Engine releases across WSL2, Linux, SSH, Windows, and custom endpoints; run one-click streamed upgrades (including companion packages like Buildx, Compose v2, and `containerd.io`), opt-in `docker.io` → official `docker-ce` APT repository migration, or Host Terminal handoff with configurable safe auto-update settings.
 
 ### Containers, Terminals & Files
 - **Container lifecycle:** Create, start, stop, restart, pause, rename, commit, remove, and prune containers.
@@ -125,7 +126,7 @@ Official Windows release artifacts (`.msi` installer and Portable `.exe` binarie
 
 ## MCP Server
 
-Dockyard ships with a built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server exposing **79 Docker tools**, allowing AI coding assistants to inspect containers, read logs, browse volume files, and manage Compose stacks.
+Dockyard ships with a built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server exposing **80 Docker tools**, allowing AI coding assistants to inspect containers, read logs, browse volume files, and manage Compose stacks.
 
 - **MCP Safe Mode (on by default):** Destructive operations (`container_remove`, `container_exec`, `volume_remove`, `stack_down`, `stack_delete`, `daemon.json` edits, prunes, file writes/deletes, etc.) pause and display an interactive **Approve / Deny** prompt in Dockyard with severity, target environment, impact summary, and auto-redacted arguments. Each tool also declares MCP `readOnlyHint` / `destructiveHint` annotations.
 - **Automatic Secret Redaction (on by default):** `.env` files, sensitive environment variables, tokens (`ghp_`, `sk-`, `AKIA...`, JWTs), private keys, and URL credentials are automatically masked in MCP responses as well as in Dockyard's Inspect, Stack `.env`, File Explorer, and Log views (with click-to-reveal in the UI).
@@ -161,11 +162,11 @@ For clients that spawn stdio servers directly (such as Claude Desktop, Cursor, o
 ```
 
 <details>
-<summary><strong>View all 79 MCP tools</strong></summary>
+<summary><strong>View all 80 MCP tools</strong></summary>
 
 | Category | Count | Tools |
 | --- | :---: | --- |
-| **Engine & Daemon** | 11 | `engine_status`, `engine_info`, `engine_disk_usage`, `engine_stats_snapshot`, `engine_list_wsl_distros`, `engine_list_ssh_targets`, `engine_switch_connection`, `engine_events_recent`, `engine_daemon_config_get`, `engine_daemon_config_save`, `engine_daemon_restart` |
+| **Engine & Daemon** | 12 | `engine_status`, `engine_info`, `engine_disk_usage`, `engine_stats_snapshot`, `engine_update_check`, `engine_list_wsl_distros`, `engine_list_ssh_targets`, `engine_switch_connection`, `engine_events_recent`, `engine_daemon_config_get`, `engine_daemon_config_save`, `engine_daemon_restart` |
 | **Containers & Filesystem** | 24 | `containers_list`, `container_inspect`, `container_create_and_start`, `container_start`, `container_stop`, `container_restart`, `container_pause`, `container_unpause`, `container_remove`, `container_rename`, `containers_prune`, `container_exec`, `container_logs`, `container_stats`, `container_commit`, `container_files_list`, `container_file_read`, `container_file_write`, `container_file_delete`, `container_copy_from_host`, `container_copy_to_host`, `container_changes`, `container_top`, `container_mounts` |
 | **Logs & Error Analysis** | 4 | `logs_query`, `logs_search`, `logs_errors`, `logs_summary` |
 | **Images** | 7 | `images_list`, `image_inspect`, `image_history`, `image_tag`, `image_pull`, `image_remove`, `images_prune` |

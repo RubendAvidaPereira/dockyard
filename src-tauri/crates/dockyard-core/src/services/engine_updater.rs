@@ -2056,4 +2056,138 @@ PKG=docker-ce|5:27.5.1-1~debian.12~bookworm|
         assert!(build_docker_ce_migration_script("ubuntu", "noble; id", true, false).is_err());
         assert!(build_docker_ce_migration_script("debian", "", true, false).is_err());
     }
+
+    #[test]
+    fn builds_target_keys_across_all_resolved_targets() {
+        use dockyard_domain::ConnectionMode;
+
+        let base = DockerEngineStatus {
+            connected: true,
+            connecting: Some(false),
+            target_label: "Target".into(),
+            mode: ConnectionMode::Auto,
+            resolved_target: ResolvedTarget::Wsl,
+            wsl_distro: Some("Ubuntu-24.04".into()),
+            ssh_target_id: None,
+            endpoint: "http://127.0.0.1:2375".into(),
+            error: None,
+            hint: None,
+        };
+        assert_eq!(build_target_key(&base), "wsl:Ubuntu-24.04");
+
+        let wsl_default = DockerEngineStatus {
+            wsl_distro: None,
+            ..base.clone()
+        };
+        assert_eq!(build_target_key(&wsl_default), "wsl:default");
+
+        let unix = DockerEngineStatus {
+            resolved_target: ResolvedTarget::Unix,
+            endpoint: "unix:///var/run/docker.sock".into(),
+            ..base.clone()
+        };
+        assert_eq!(build_target_key(&unix), "unix:unix:///var/run/docker.sock");
+
+        let ssh_saved = DockerEngineStatus {
+            resolved_target: ResolvedTarget::Ssh,
+            ssh_target_id: Some("prod-1".into()),
+            endpoint: "http://127.0.0.1:50000".into(),
+            ..base.clone()
+        };
+        assert_eq!(build_target_key(&ssh_saved), "ssh:prod-1");
+
+        let ssh_adhoc = DockerEngineStatus {
+            resolved_target: ResolvedTarget::Ssh,
+            ssh_target_id: None,
+            endpoint: "ssh://deploy@1.2.3.4".into(),
+            ..base.clone()
+        };
+        assert_eq!(build_target_key(&ssh_adhoc), "ssh:ssh://deploy@1.2.3.4");
+
+        let win = DockerEngineStatus {
+            resolved_target: ResolvedTarget::Windows,
+            ..base.clone()
+        };
+        assert_eq!(build_target_key(&win), "windows");
+
+        let custom = DockerEngineStatus {
+            resolved_target: ResolvedTarget::Custom,
+            endpoint: "tcp://10.0.0.5:2375".into(),
+            ..base.clone()
+        };
+        assert_eq!(build_target_key(&custom), "custom:tcp://10.0.0.5:2375");
+
+        let none = DockerEngineStatus {
+            resolved_target: ResolvedTarget::None,
+            ..base
+        };
+        assert_eq!(build_target_key(&none), "none");
+    }
+
+    #[test]
+    fn checks_recent_release_date_window() {
+        let now = DateTime::parse_from_rfc3339("2026-12-04T20:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        assert!(is_recent_release_date(Some("2026-11-24T12:00:00Z"), now));
+        assert!(is_recent_release_date(None, now));
+        assert!(!is_recent_release_date(Some("2026-01-01T00:00:00Z"), now));
+    }
+
+    #[test]
+    fn probes_fedora_alpine_rootless_and_windows_targets() {
+        let fedora = "\
+PM=dnf
+OS_ID=fedora
+OS_CODENAME=
+UID=1000
+SUDO_NOPASSWD=0
+HAS_PKEXEC=1
+SNAP_DOCKER=0
+PKG=moby-engine|27.5.1-1.fc41|28.0.1-1.fc41
+";
+        let fed_res = parse_linux_probe_output(fedora, ResolvedTarget::Unix, false);
+        assert_eq!(fed_res.package_manager, EnginePackageManager::Dnf);
+        assert_eq!(fed_res.package_flavor, EnginePackageFlavor::MobyEngine);
+        assert_eq!(fed_res.capability, EngineUpgradeCapability::Automatic);
+        assert_eq!(
+            fed_res.repo_candidate_version.as_deref(),
+            Some("28.0.1-1.fc41")
+        );
+
+        let alpine = "\
+PM=apk
+OS_ID=alpine
+OS_CODENAME=
+UID=0
+SUDO_NOPASSWD=1
+HAS_PKEXEC=0
+SNAP_DOCKER=0
+PKG=docker|27.5.1-r0|28.1.0-r0
+";
+        let apk_res = parse_linux_probe_output(alpine, ResolvedTarget::Wsl, false);
+        assert_eq!(apk_res.package_manager, EnginePackageManager::Apk);
+        assert_eq!(apk_res.capability, EngineUpgradeCapability::Automatic);
+
+        let rootless = "\
+PM=apt
+OS_ID=ubuntu
+OS_CODENAME=noble
+UID=1000
+SUDO_NOPASSWD=1
+HAS_PKEXEC=1
+SNAP_DOCKER=0
+PKG=docker-ce-rootless-extras|5:27.5.1-1~ubuntu.24.04~noble|
+";
+        let rootless_res = parse_linux_probe_output(rootless, ResolvedTarget::Unix, true);
+        assert_eq!(rootless_res.package_flavor, EnginePackageFlavor::Rootless);
+        assert_eq!(rootless_res.capability, EngineUpgradeCapability::Automatic);
+
+        let desktop = probe_windows_target("Docker Desktop");
+        assert_eq!(
+            desktop.package_manager,
+            EnginePackageManager::DockerDesktop
+        );
+        assert_eq!(desktop.capability, EngineUpgradeCapability::ManagedExternally);
+    }
 }
