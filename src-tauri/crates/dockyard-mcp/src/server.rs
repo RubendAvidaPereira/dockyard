@@ -20,6 +20,7 @@ use dockyard_core::services::containers::{
     start_container, stop_container, unpause_container,
 };
 use dockyard_core::services::daemon_config::{get_daemon_config, restart_daemon, save_daemon_config};
+use dockyard_core::services::engine_updater::EngineUpdateRuntime;
 use dockyard_core::services::images::{
     get_image_history, inspect_image, list_images, prune_images, pull_image, remove_image,
     tag_image,
@@ -61,6 +62,7 @@ pub struct HarborMcpServer {
     pub docker: DockerClientManager,
     pub volume_pool: dockyard_core::services::volume_fs::VolumeHelperPool,
     pub stacks: StackRuntime,
+    pub engine_updater: EngineUpdateRuntime,
     pub safety: McpSafetyContext,
 }
 
@@ -70,6 +72,11 @@ fn err_tool(msg: impl Into<String>) -> ErrorData {
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Default)]
 pub struct EmptyParams {}
+
+#[derive(Debug, Deserialize, Serialize, schemars::JsonSchema, Default)]
+pub struct EngineUpdateCheckParams {
+    pub refresh_repo: Option<bool>,
+}
 
 #[derive(Debug, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct SwitchEngineParams {
@@ -427,12 +434,14 @@ impl HarborMcpServer {
         docker: DockerClientManager,
         volume_pool: dockyard_core::services::volume_fs::VolumeHelperPool,
         stacks: StackRuntime,
+        engine_updater: EngineUpdateRuntime,
         safety: McpSafetyContext,
     ) -> Self {
         Self {
             docker,
             volume_pool,
             stacks,
+            engine_updater,
             safety,
         }
     }
@@ -558,6 +567,23 @@ impl HarborMcpServer {
     async fn engine_stats_snapshot(&self, _: Parameters<EmptyParams>) -> Result<CallToolResult, ErrorData> {
         self.json_ok(&get_engine_stats_snapshot(&self.docker).await.map_err(err_tool)?)
             .await
+    }
+
+    #[tool(
+        name = "engine_update_check",
+        description = "Check if a newer Docker Engine release is available for the active target, including detected package manager, companion packages, and upgrade guidance.",
+        annotations(read_only_hint = true, destructive_hint = false)
+    )]
+    async fn engine_update_check(
+        &self,
+        Parameters(p): Parameters<EngineUpdateCheckParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let res = self
+            .engine_updater
+            .check_for_updates(&self.docker, p.refresh_repo.unwrap_or(false))
+            .await
+            .map_err(err_tool)?;
+        self.json_ok(&res).await
     }
 
     #[tool(
@@ -1765,5 +1791,15 @@ impl HarborMcpServer {
         }
         self.stacks.delete_stack(&self.docker, DeleteStackRequest { id: p.id, down_first: p.down_first, remove_volumes: p.remove_volumes }).await.map_err(err_tool)?;
         self.text_ok("Stack deleted").await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_update_check_is_strictly_read_only_in_policy() {
+        assert!(destructive_tool_meta("engine_update_check").is_none());
     }
 }

@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use dockyard_core::config::settings::DEFAULT_MCP_PORT;
 use dockyard_core::infrastructure::docker_client::DockerClientManager;
+use dockyard_core::services::engine_updater::EngineUpdateRuntime;
 use dockyard_core::services::stacks::StackRuntime;
 use dockyard_core::services::volume_fs::VolumeHelperPool;
 use dockyard_domain::{
@@ -38,6 +39,7 @@ pub struct HarborMcpHttpServer {
     docker: DockerClientManager,
     volume_pool: VolumeHelperPool,
     stacks: StackRuntime,
+    engine_updater: EngineUpdateRuntime,
     broker: McpApprovalBroker,
     safety: McpSafetyContext,
     state: Arc<Mutex<HttpState>>,
@@ -73,6 +75,7 @@ impl HarborMcpHttpServer {
         docker: DockerClientManager,
         volume_pool: VolumeHelperPool,
         stacks: StackRuntime,
+        engine_updater: EngineUpdateRuntime,
     ) -> Self {
         let initial_settings = McpSettings {
             enabled: false,
@@ -86,6 +89,7 @@ impl HarborMcpHttpServer {
             docker,
             volume_pool,
             stacks,
+            engine_updater,
             broker,
             safety,
             state: Arc::new(Mutex::new(HttpState {
@@ -192,6 +196,7 @@ impl HarborMcpHttpServer {
         let docker = self.docker.clone();
         let pool = self.volume_pool.clone();
         let stacks = self.stacks.clone();
+        let engine_updater = self.engine_updater.clone();
         let safety = self.safety.clone();
 
         let mut cfg = StreamableHttpServerConfig::default();
@@ -203,6 +208,7 @@ impl HarborMcpHttpServer {
                     docker.clone(),
                     pool.clone(),
                     stacks.clone(),
+                    engine_updater.clone(),
                     safety.clone(),
                 ))
             },

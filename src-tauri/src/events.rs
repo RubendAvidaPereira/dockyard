@@ -1,5 +1,7 @@
 pub const ENGINE_EVENT: &str = "engine:event";
 pub const ENGINE_STATUS_CHANGED: &str = "engine:status-changed";
+pub const ENGINE_UPDATE_OUTPUT: &str = "engine-update:output";
+pub const ENGINE_UPDATE_STATUS: &str = "engine-update:status";
 
 pub const LOGS_DATA: &str = "logs:data";
 pub const LOGS_END: &str = "logs:end";

@@ -3,6 +3,7 @@ use std::sync::atomic::AtomicBool;
 use tokio::sync::broadcast;
 
 use dockyard_core::infrastructure::docker_client::DockerClientManager;
+use dockyard_core::services::engine_updater::EngineUpdateRuntime;
 use dockyard_core::services::host_terminal::HostTerminalRegistry;
 use dockyard_core::services::logs::MultiLogRegistry;
 use dockyard_core::services::stacks::StackRuntime;
@@ -16,6 +17,7 @@ pub struct AppState {
     pub docker: DockerClientManager,
     pub volume_pool: VolumeHelperPool,
     pub stacks: StackRuntime,
+    pub engine_updater: EngineUpdateRuntime,
     pub streams: StreamRegistry,
     pub host_terminals: HostTerminalRegistry,
     pub multi_logs: MultiLogRegistry,
@@ -32,15 +34,22 @@ impl AppState {
         let docker = DockerClientManager::new();
         let volume_pool = VolumeHelperPool::new();
         let (stacks, stack_out_rx, stack_status_rx) = StackRuntime::new();
+        let (engine_updater, _, _) = EngineUpdateRuntime::new();
         let streams = StreamRegistry::new();
         let host_terminals = HostTerminalRegistry::new();
         let multi_logs = MultiLogRegistry::new();
-        let mcp = HarborMcpHttpServer::new(docker.clone(), volume_pool.clone(), stacks.clone());
+        let mcp = HarborMcpHttpServer::new(
+            docker.clone(),
+            volume_pool.clone(),
+            stacks.clone(),
+            engine_updater.clone(),
+        );
 
         let state = Self {
             docker,
             volume_pool,
             stacks,
+            engine_updater,
             streams,
             host_terminals,
             multi_logs,

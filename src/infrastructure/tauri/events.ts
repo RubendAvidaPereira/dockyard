@@ -1,6 +1,8 @@
 export const TAURI_EVENTS = {
   ENGINE_EVENT: 'engine:event',
   ENGINE_STATUS_CHANGED: 'engine:status-changed',
+  ENGINE_UPDATE_OUTPUT: 'engine-update:output',
+  ENGINE_UPDATE_STATUS: 'engine-update:status',
   LOGS_DATA: 'logs:data',
   LOGS_END: 'logs:end',
   LOGS_MULTI_BATCH: 'logs:multi-batch',

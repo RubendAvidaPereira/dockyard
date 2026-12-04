@@ -1,5 +1,6 @@
 use dockyard_core::config::settings::load_settings;
 use dockyard_core::infrastructure::docker_client::DockerClientManager;
+use dockyard_core::services::engine_updater::EngineUpdateRuntime;
 use dockyard_core::services::stacks::StackRuntime;
 use dockyard_core::services::volume_fs::VolumeHelperPool;
 use dockyard_mcp::approval::McpSafetyContext;
@@ -24,9 +25,10 @@ fn main() {
         let _ = docker.connect(settings.connection).await;
         let pool = VolumeHelperPool::new();
         let (stacks, _, _) = StackRuntime::new();
+        let (engine_updater, _, _) = EngineUpdateRuntime::new();
         let safety = McpSafetyContext::for_stdio(&settings.mcp);
 
-        let server = HarborMcpServer::new(docker.clone(), pool.clone(), stacks, safety);
+        let server = HarborMcpServer::new(docker.clone(), pool.clone(), stacks, engine_updater, safety);
         let service = match server.serve(stdio()).await {
             Ok(s) => s,
             Err(e) => {
