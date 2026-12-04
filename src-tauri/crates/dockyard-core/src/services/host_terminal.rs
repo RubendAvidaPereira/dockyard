@@ -3,6 +3,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
+use crate::config::settings::load_settings;
+use crate::infrastructure::ssh::{build_ssh_interactive_args, find_ssh_binary, parse_ssh_url};
 use dockyard_domain::{
     HostShellKind, HostShellProfile, HostTerminalStartOptions, HostTerminalStartResult,
 };
@@ -13,6 +15,7 @@ struct HostTerminalSession {
     stdin_tx: mpsc::Sender<Vec<u8>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    last_size: Mutex<(u16, u16)>,
 }
 
 #[derive(Clone, Default)]
@@ -184,6 +187,18 @@ pub fn build_host_shell_program_and_args(
                 .or_else(default_host_home_dir);
             (profile.shell.clone(), args, native_cwd)
         }
+        HostShellKind::Ssh => {
+            let args = profile
+                .ssh_url
+                .as_deref()
+                .and_then(|u| parse_ssh_url(u, profile.ssh_identity_file.as_deref(), None).ok())
+                .map(|spec| {
+                    let spec = spec.with_auth(profile.ssh_auth_method.unwrap_or_default(), None);
+                    build_ssh_interactive_args(&spec, trimmed_cwd.as_deref())
+                })
+                .unwrap_or_default();
+            (find_ssh_binary(), args, None)
+        }
     }
 }
 
@@ -202,202 +217,258 @@ pub fn build_host_shell_command(profile: &HostShellProfile, cwd: Option<&str>) -
 }
 
 pub async fn list_host_shell_profiles() -> Vec<HostShellProfile> {
-    #[cfg(target_os = "windows")]
-    {
-        let mut profiles = Vec::new();
+    let mut profiles = {
+        #[cfg(target_os = "windows")]
+        {
+            let mut profiles = Vec::new();
 
-        let mut pwsh_candidates = Vec::new();
-        if let Ok(pf) = std::env::var("ProgramFiles") {
-            pwsh_candidates.push(PathBuf::from(&pf).join("PowerShell").join("7").join("pwsh.exe"));
-        }
-        let pwsh_path = find_executable_in_path_or_candidates("pwsh.exe", &pwsh_candidates);
-        let has_pwsh = pwsh_path.is_some();
-        if let Some(path) = pwsh_path {
+            let mut pwsh_candidates = Vec::new();
+            if let Ok(pf) = std::env::var("ProgramFiles") {
+                pwsh_candidates.push(PathBuf::from(&pf).join("PowerShell").join("7").join("pwsh.exe"));
+            }
+            let pwsh_path = find_executable_in_path_or_candidates("pwsh.exe", &pwsh_candidates);
+            let has_pwsh = pwsh_path.is_some();
+            if let Some(path) = pwsh_path {
+                profiles.push(HostShellProfile {
+                    id: "win:pwsh".to_string(),
+                    label: "PowerShell 7".to_string(),
+                    kind: HostShellKind::Windows,
+                    shell: path.clone(),
+                    subtitle: Some(path),
+                    wsl_distro: None,
+                    wsl_state: None,
+                    ssh_target_id: None,
+                    ssh_url: None,
+                    ssh_auth_method: None,
+                    ssh_identity_file: None,
+                    is_default: true,
+                });
+            }
+
+            let mut win_ps_candidates = Vec::new();
+            if let Ok(sys_root) = std::env::var("SystemRoot") {
+                win_ps_candidates.push(
+                    PathBuf::from(sys_root)
+                        .join("System32")
+                        .join("WindowsPowerShell")
+                        .join("v1.0")
+                        .join("powershell.exe"),
+                );
+            }
+            let win_ps = find_executable_in_path_or_candidates("powershell.exe", &win_ps_candidates)
+                .unwrap_or_else(|| "powershell.exe".to_string());
             profiles.push(HostShellProfile {
-                id: "win:pwsh".to_string(),
-                label: "PowerShell 7".to_string(),
+                id: "win:powershell".to_string(),
+                label: "Windows PowerShell".to_string(),
                 kind: HostShellKind::Windows,
-                shell: path.clone(),
-                subtitle: Some(path),
+                shell: win_ps.clone(),
+                subtitle: Some(win_ps),
                 wsl_distro: None,
                 wsl_state: None,
-                is_default: true,
+                ssh_target_id: None,
+                ssh_url: None,
+                ssh_auth_method: None,
+                ssh_identity_file: None,
+                is_default: !has_pwsh,
             });
-        }
 
-        let mut win_ps_candidates = Vec::new();
-        if let Ok(sys_root) = std::env::var("SystemRoot") {
-            win_ps_candidates.push(
-                PathBuf::from(sys_root)
-                    .join("System32")
-                    .join("WindowsPowerShell")
-                    .join("v1.0")
-                    .join("powershell.exe"),
-            );
-        }
-        let win_ps = find_executable_in_path_or_candidates("powershell.exe", &win_ps_candidates)
-            .unwrap_or_else(|| "powershell.exe".to_string());
-        profiles.push(HostShellProfile {
-            id: "win:powershell".to_string(),
-            label: "Windows PowerShell".to_string(),
-            kind: HostShellKind::Windows,
-            shell: win_ps.clone(),
-            subtitle: Some(win_ps),
-            wsl_distro: None,
-            wsl_state: None,
-            is_default: !has_pwsh,
-        });
-
-        let mut cmd_candidates = Vec::new();
-        if let Ok(comspec) = std::env::var("ComSpec") {
-            cmd_candidates.push(PathBuf::from(comspec));
-        }
-        let cmd_exe = find_executable_in_path_or_candidates("cmd.exe", &cmd_candidates)
-            .unwrap_or_else(|| "cmd.exe".to_string());
-        profiles.push(HostShellProfile {
-            id: "win:cmd".to_string(),
-            label: "Command Prompt".to_string(),
-            kind: HostShellKind::Windows,
-            shell: cmd_exe.clone(),
-            subtitle: Some(cmd_exe),
-            wsl_distro: None,
-            wsl_state: None,
-            is_default: false,
-        });
-
-        let mut git_bash_candidates = Vec::new();
-        if let Ok(pf) = std::env::var("ProgramFiles") {
-            git_bash_candidates.push(PathBuf::from(&pf).join("Git").join("bin").join("bash.exe"));
-            git_bash_candidates
-                .push(PathBuf::from(&pf).join("Git").join("usr").join("bin").join("bash.exe"));
-        }
-        if let Ok(local_app) = std::env::var("LocalAppData") {
-            git_bash_candidates.push(
-                PathBuf::from(local_app)
-                    .join("Programs")
-                    .join("Git")
-                    .join("bin")
-                    .join("bash.exe"),
-            );
-        }
-        if let Some(git_bash) = git_bash_candidates.into_iter().find(|p| p.is_file()) {
-            let path = git_bash.to_string_lossy().into_owned();
+            let mut cmd_candidates = Vec::new();
+            if let Ok(comspec) = std::env::var("ComSpec") {
+                cmd_candidates.push(PathBuf::from(comspec));
+            }
+            let cmd_exe = find_executable_in_path_or_candidates("cmd.exe", &cmd_candidates)
+                .unwrap_or_else(|| "cmd.exe".to_string());
             profiles.push(HostShellProfile {
-                id: "win:git-bash".to_string(),
-                label: "Git Bash".to_string(),
+                id: "win:cmd".to_string(),
+                label: "Command Prompt".to_string(),
                 kind: HostShellKind::Windows,
-                shell: path.clone(),
-                subtitle: Some(path),
+                shell: cmd_exe.clone(),
+                subtitle: Some(cmd_exe),
                 wsl_distro: None,
                 wsl_state: None,
+                ssh_target_id: None,
+                ssh_url: None,
+                ssh_auth_method: None,
+                ssh_identity_file: None,
+                is_default: false,
+            });
+
+            let mut git_bash_candidates = Vec::new();
+            if let Ok(pf) = std::env::var("ProgramFiles") {
+                git_bash_candidates.push(PathBuf::from(&pf).join("Git").join("bin").join("bash.exe"));
+                git_bash_candidates
+                    .push(PathBuf::from(&pf).join("Git").join("usr").join("bin").join("bash.exe"));
+            }
+            if let Ok(local_app) = std::env::var("LocalAppData") {
+                git_bash_candidates.push(
+                    PathBuf::from(local_app)
+                        .join("Programs")
+                        .join("Git")
+                        .join("bin")
+                        .join("bash.exe"),
+                );
+            }
+            if let Some(git_bash) = git_bash_candidates.into_iter().find(|p| p.is_file()) {
+                let path = git_bash.to_string_lossy().into_owned();
+                profiles.push(HostShellProfile {
+                    id: "win:git-bash".to_string(),
+                    label: "Git Bash".to_string(),
+                    kind: HostShellKind::Windows,
+                    shell: path.clone(),
+                    subtitle: Some(path),
+                    wsl_distro: None,
+                    wsl_state: None,
+                    ssh_target_id: None,
+                    ssh_url: None,
+                    ssh_auth_method: None,
+                    ssh_identity_file: None,
+                    is_default: false,
+                });
+            }
+
+            for distro in crate::infrastructure::wsl::list_wsl_distros().await {
+                let state_text = distro.state.clone().unwrap_or_else(|| "Unknown".to_string());
+                let subtitle = if distro.has_docker_socket {
+                    format!("{state_text} · Docker ready")
+                } else {
+                    state_text.clone()
+                };
+                profiles.push(HostShellProfile {
+                    id: format!("wsl:{}", distro.name),
+                    label: format!("WSL · {}", distro.name),
+                    kind: HostShellKind::Wsl,
+                    shell: "wsl.exe".to_string(),
+                    subtitle: Some(subtitle),
+                    wsl_distro: Some(distro.name),
+                    wsl_state: distro.state,
+                    ssh_target_id: None,
+                    ssh_url: None,
+                    ssh_auth_method: None,
+                    ssh_identity_file: None,
+                    is_default: false,
+                });
+            }
+
+            profiles
+        }
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            let distro_name = std::fs::read_to_string("/etc/os-release")
+                .ok()
+                .and_then(|c| parse_os_release_pretty_name(&c));
+
+            let mut candidates: Vec<String> = Vec::new();
+            if let Ok(user_shell) = std::env::var("SHELL") {
+                let trimmed = user_shell.trim().to_string();
+                if !trimmed.is_empty() {
+                    candidates.push(trimmed);
+                }
+            }
+            if let Ok(shells_file) = std::fs::read_to_string("/etc/shells") {
+                candidates.extend(parse_etc_shells(&shells_file));
+            }
+            candidates.extend(
+                [
+                    "/bin/bash",
+                    "/usr/bin/bash",
+                    "/bin/zsh",
+                    "/usr/bin/zsh",
+                    "/usr/bin/fish",
+                    "/bin/fish",
+                    "/bin/sh",
+                ]
+                .into_iter()
+                .map(str::to_string),
+            );
+
+            let mut profiles = Vec::new();
+            let mut seen_names = HashSet::new();
+            for path_str in candidates {
+                let p = Path::new(&path_str);
+                if !p.is_file() {
+                    continue;
+                }
+                let Some(base) = p.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if !seen_names.insert(base.to_string()) {
+                    continue;
+                }
+                let is_default = profiles.is_empty();
+                let label = match base {
+                    "bash" => "Bash".to_string(),
+                    "zsh" => "Zsh".to_string(),
+                    "fish" => "Fish".to_string(),
+                    "sh" => "POSIX sh".to_string(),
+                    other => other.to_string(),
+                };
+                let subtitle = match &distro_name {
+                    Some(d) => Some(format!("{d} · {path_str}")),
+                    None => Some(path_str.clone()),
+                };
+                profiles.push(HostShellProfile {
+                    id: format!("linux:{base}"),
+                    label,
+                    kind: HostShellKind::Linux,
+                    shell: path_str,
+                    subtitle,
+                    wsl_distro: None,
+                    wsl_state: None,
+                    ssh_target_id: None,
+                    ssh_url: None,
+                    ssh_auth_method: None,
+                    ssh_identity_file: None,
+                    is_default,
+                });
+            }
+
+            if profiles.is_empty() {
+                profiles.push(HostShellProfile {
+                    id: "linux:sh".to_string(),
+                    label: "POSIX sh".to_string(),
+                    kind: HostShellKind::Linux,
+                    shell: "/bin/sh".to_string(),
+                    subtitle: distro_name.or_else(|| Some("/bin/sh".to_string())),
+                    wsl_distro: None,
+                    wsl_state: None,
+                    ssh_target_id: None,
+                    ssh_url: None,
+                    ssh_auth_method: None,
+                    ssh_identity_file: None,
+                    is_default: true,
+                });
+            }
+
+            profiles
+        }
+    };
+
+    let ssh_bin = find_ssh_binary();
+    for target in load_settings().ssh_targets {
+        if let Ok(spec) = parse_ssh_url(
+            &target.url,
+            target.identity_file.as_deref(),
+            target.remote_socket.as_deref(),
+        ) {
+            profiles.push(HostShellProfile {
+                id: format!("ssh:{}", target.id),
+                label: format!("SSH · {}", target.name),
+                kind: HostShellKind::Ssh,
+                shell: ssh_bin.clone(),
+                subtitle: Some(spec.display_label()),
+                wsl_distro: None,
+                wsl_state: None,
+                ssh_target_id: Some(target.id),
+                ssh_url: Some(target.url),
+                ssh_auth_method: Some(target.auth_method),
+                ssh_identity_file: target.identity_file,
                 is_default: false,
             });
         }
-
-        for distro in crate::infrastructure::wsl::list_wsl_distros().await {
-            let state_text = distro.state.clone().unwrap_or_else(|| "Unknown".to_string());
-            let subtitle = if distro.has_docker_socket {
-                format!("{state_text} · Docker ready")
-            } else {
-                state_text.clone()
-            };
-            profiles.push(HostShellProfile {
-                id: format!("wsl:{}", distro.name),
-                label: format!("WSL · {}", distro.name),
-                kind: HostShellKind::Wsl,
-                shell: "wsl.exe".to_string(),
-                subtitle: Some(subtitle),
-                wsl_distro: Some(distro.name),
-                wsl_state: distro.state,
-                is_default: false,
-            });
-        }
-
-        profiles
     }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let distro_name = std::fs::read_to_string("/etc/os-release")
-            .ok()
-            .and_then(|c| parse_os_release_pretty_name(&c));
-
-        let mut candidates: Vec<String> = Vec::new();
-        if let Ok(user_shell) = std::env::var("SHELL") {
-            let trimmed = user_shell.trim().to_string();
-            if !trimmed.is_empty() {
-                candidates.push(trimmed);
-            }
-        }
-        if let Ok(shells_file) = std::fs::read_to_string("/etc/shells") {
-            candidates.extend(parse_etc_shells(&shells_file));
-        }
-        candidates.extend(
-            [
-                "/bin/bash",
-                "/usr/bin/bash",
-                "/bin/zsh",
-                "/usr/bin/zsh",
-                "/usr/bin/fish",
-                "/bin/fish",
-                "/bin/sh",
-            ]
-            .into_iter()
-            .map(str::to_string),
-        );
-
-        let mut profiles = Vec::new();
-        let mut seen_names = HashSet::new();
-        for path_str in candidates {
-            let p = Path::new(&path_str);
-            if !p.is_file() {
-                continue;
-            }
-            let Some(base) = p.file_name().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if !seen_names.insert(base.to_string()) {
-                continue;
-            }
-            let is_default = profiles.is_empty();
-            let label = match base {
-                "bash" => "Bash".to_string(),
-                "zsh" => "Zsh".to_string(),
-                "fish" => "Fish".to_string(),
-                "sh" => "POSIX sh".to_string(),
-                other => other.to_string(),
-            };
-            let subtitle = match &distro_name {
-                Some(d) => Some(format!("{d} · {path_str}")),
-                None => Some(path_str.clone()),
-            };
-            profiles.push(HostShellProfile {
-                id: format!("linux:{base}"),
-                label,
-                kind: HostShellKind::Linux,
-                shell: path_str,
-                subtitle,
-                wsl_distro: None,
-                wsl_state: None,
-                is_default,
-            });
-        }
-
-        if profiles.is_empty() {
-            profiles.push(HostShellProfile {
-                id: "linux:sh".to_string(),
-                label: "POSIX sh".to_string(),
-                kind: HostShellKind::Linux,
-                shell: "/bin/sh".to_string(),
-                subtitle: distro_name.or_else(|| Some("/bin/sh".to_string())),
-                wsl_distro: None,
-                wsl_state: None,
-                is_default: true,
-            });
-        }
-
-        profiles
-    }
+    profiles
 }
 
 pub async fn resolve_host_shell_profile(profile_id: &str) -> Result<HostShellProfile, String> {
@@ -466,6 +537,7 @@ impl HostTerminalRegistry {
                     stdin_tx,
                     master: Mutex::new(pair.master),
                     killer: Mutex::new(killer),
+                    last_size: Mutex::new((cols, rows)),
                 },
             );
         }
@@ -568,6 +640,12 @@ impl HostTerminalRegistry {
         let rows = rows.clamp(5, 200);
         if let Ok(guard) = self.sessions.lock() {
             if let Some(session) = guard.get(session_id) {
+                if let Ok(mut last) = session.last_size.lock() {
+                    if *last == (cols, rows) {
+                        return;
+                    }
+                    *last = (cols, rows);
+                }
                 if let Ok(master) = session.master.lock() {
                     let _ = master.resize(PtySize {
                         rows,
@@ -682,6 +760,10 @@ PRETTY_NAME="Ubuntu 24.04.1 LTS"
             subtitle: Some("Running".to_string()),
             wsl_distro: Some("Ubuntu".to_string()),
             wsl_state: Some("Running".to_string()),
+            ssh_target_id: None,
+            ssh_url: None,
+            ssh_auth_method: None,
+            ssh_identity_file: None,
             is_default: false,
         };
 
@@ -696,6 +778,34 @@ PRETTY_NAME="Ubuntu 24.04.1 LTS"
         assert_eq!(prog_custom, "wsl.exe");
         assert_eq!(args_custom, vec!["-d", "Ubuntu", "--cd", "/var/log"]);
         assert!(cwd_custom.is_none());
+    }
+
+    #[test]
+    fn builds_ssh_host_terminal_command() {
+        use dockyard_domain::SshAuthMethod;
+        let profile = HostShellProfile {
+            id: "ssh:vps-1".to_string(),
+            label: "SSH · Prod VPS".to_string(),
+            kind: HostShellKind::Ssh,
+            shell: find_ssh_binary(),
+            subtitle: Some("deploy@vps.example.com:2222".to_string()),
+            wsl_distro: None,
+            wsl_state: None,
+            ssh_target_id: Some("vps-1".to_string()),
+            ssh_url: Some("ssh://deploy@vps.example.com:2222".to_string()),
+            ssh_auth_method: Some(SshAuthMethod::Key),
+            ssh_identity_file: Some("/keys/prod".to_string()),
+            is_default: false,
+        };
+
+        let (prog, args, cwd) = build_host_shell_program_and_args(&profile, Some("/srv/app"));
+        assert!(prog.ends_with("ssh") || prog.ends_with("ssh.exe"));
+        assert!(cwd.is_none());
+        assert!(args.windows(2).any(|w| w == ["-p", "2222"]));
+        assert!(args.windows(2).any(|w| w == ["-i", "/keys/prod"]));
+        assert!(args.contains(&"-t".to_string()));
+        assert_eq!(args[args.len() - 2], "deploy@vps.example.com");
+        assert!(args[args.len() - 1].contains("cd /srv/app"));
     }
 
     #[tokio::test]

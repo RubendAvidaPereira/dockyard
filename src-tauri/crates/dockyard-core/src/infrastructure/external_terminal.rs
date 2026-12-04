@@ -2,9 +2,14 @@ use std::process::Command;
 
 use crate::config::settings::load_settings;
 use crate::infrastructure::docker_client::DockerClientManager;
+use crate::infrastructure::ssh::{
+    DEFAULT_REMOTE_DOCKER_SOCKET, SshTargetSpec, find_ssh_binary, parse_ssh_url, posix_shell_quote,
+};
 use crate::services::exec_user::{inspect_container_user, resolve_non_root_user_from_config};
 use crate::services::host_terminal::{build_host_shell_program_and_args, resolve_host_shell_profile};
-use dockyard_domain::{CliCommandInfo, DockerEngineStatus, ExternalTerminalRequest, ResolvedTarget};
+use dockyard_domain::{
+    CliCommandInfo, DockerEngineStatus, ExternalTerminalRequest, ResolvedTarget, SshAuthMethod,
+};
 
 fn quote_arg_for_display(arg: &str) -> String {
     if !arg.is_empty()
@@ -22,6 +27,7 @@ pub fn build_cli_command(
     status: &DockerEngineStatus,
     helper_image: &str,
     container_config_user: Option<&str>,
+    ssh_spec: Option<&SshTargetSpec>,
 ) -> Result<(String, Vec<String>, String), String> {
     let mut docker_args: Vec<String> = Vec::new();
     if status.resolved_target == ResolvedTarget::Custom && !status.endpoint.is_empty() {
@@ -88,7 +94,50 @@ pub fn build_cli_command(
     }
 
     let mut argv = Vec::new();
-    if status.resolved_target == ResolvedTarget::Wsl {
+    if status.resolved_target == ResolvedTarget::Ssh {
+        let parsed_from_status = if ssh_spec.is_none() && !status.endpoint.is_empty() {
+            parse_ssh_url(&status.endpoint, None, None).ok()
+        } else {
+            None
+        };
+        let spec = ssh_spec.or(parsed_from_status.as_ref()).ok_or_else(|| {
+            "Active SSH target details are unavailable for opening an external terminal."
+                .to_string()
+        })?;
+
+        let mut remote_parts = vec!["docker".to_string()];
+        if spec.remote_socket != DEFAULT_REMOTE_DOCKER_SOCKET {
+            remote_parts.push("-H".to_string());
+            remote_parts.push(posix_shell_quote(&format!("unix://{}", spec.remote_socket)));
+        }
+        for arg in &docker_args {
+            remote_parts.push(posix_shell_quote(arg));
+        }
+
+        argv.push(find_ssh_binary());
+        argv.push("-t".to_string());
+        if spec.auth_method == SshAuthMethod::Password {
+            argv.extend([
+                "-o".to_string(),
+                "PubkeyAuthentication=no".to_string(),
+                "-o".to_string(),
+                "PreferredAuthentications=password,keyboard-interactive".to_string(),
+            ]);
+        }
+        if let Some(port) = spec.port {
+            argv.push("-p".to_string());
+            argv.push(port.to_string());
+        }
+        if spec.auth_method == SshAuthMethod::Key {
+            if let Some(ref key) = spec.identity_file {
+                argv.push("-i".to_string());
+                argv.push(key.clone());
+            }
+        }
+        argv.push("--".to_string());
+        argv.push(spec.destination());
+        argv.push(remote_parts.join(" "));
+    } else if status.resolved_target == ResolvedTarget::Wsl {
         if let Some(ref distro) = status.wsl_distro {
             argv.push("wsl.exe".to_string());
             argv.push("-d".to_string());
@@ -136,12 +185,18 @@ pub async fn get_cli_command_info(
     req: &ExternalTerminalRequest,
 ) -> Result<CliCommandInfo, String> {
     let status = mgr.get_status().await;
+    let ssh_spec = mgr.active_ssh_spec().await;
     let helper = load_settings()
         .volume_helper_image
         .unwrap_or_else(|| "auto".to_string());
     let container_config_user = resolve_container_config_user(mgr, req).await;
-    let (command, _, target_label) =
-        build_cli_command(req, &status, &helper, container_config_user.as_deref())?;
+    let (command, _, target_label) = build_cli_command(
+        req,
+        &status,
+        &helper,
+        container_config_user.as_deref(),
+        ssh_spec.as_ref(),
+    )?;
     Ok(CliCommandInfo {
         command,
         target_label,
@@ -149,6 +204,9 @@ pub async fn get_cli_command_info(
 }
 
 pub fn to_windows_host_path(host_path: &str, status: &DockerEngineStatus) -> Option<String> {
+    if status.resolved_target == ResolvedTarget::Ssh {
+        return None;
+    }
     let trimmed = host_path.trim();
     if trimmed.is_empty() {
         return None;
@@ -180,6 +238,9 @@ pub fn to_windows_host_path(host_path: &str, status: &DockerEngineStatus) -> Opt
 }
 
 pub fn resolve_host_open_path(host_path: &str, status: &DockerEngineStatus) -> Option<String> {
+    if status.resolved_target == ResolvedTarget::Ssh {
+        return None;
+    }
     #[cfg(target_os = "windows")]
     {
         to_windows_host_path(host_path, status)
@@ -246,12 +307,18 @@ pub async fn open_external_terminal(
     req: &ExternalTerminalRequest,
 ) -> Result<CliCommandInfo, String> {
     let status = mgr.get_status().await;
+    let ssh_spec = mgr.active_ssh_spec().await;
     let helper = load_settings()
         .volume_helper_image
         .unwrap_or_else(|| "auto".to_string());
     let container_config_user = resolve_container_config_user(mgr, req).await;
-    let (display, argv, title) =
-        build_cli_command(req, &status, &helper, container_config_user.as_deref())?;
+    let (display, argv, title) = build_cli_command(
+        req,
+        &status,
+        &helper,
+        container_config_user.as_deref(),
+        ssh_spec.as_ref(),
+    )?;
 
     #[cfg(target_os = "windows")]
     {
@@ -398,6 +465,7 @@ mod tests {
             mode: ConnectionMode::Wsl,
             resolved_target: ResolvedTarget::Wsl,
             wsl_distro: Some("Ubuntu".into()),
+            ssh_target_id: None,
             endpoint: "wsl://Ubuntu/var/run/docker.sock".into(),
             error: None,
             hint: None,
@@ -409,7 +477,7 @@ mod tests {
             shell: Some("bash".into()),
             user: None,
         };
-        let (display, argv, _) = build_cli_command(&req, &status, "auto", None).unwrap();
+        let (display, argv, _) = build_cli_command(&req, &status, "auto", None, None).unwrap();
         assert_eq!(argv[0], "wsl.exe");
         assert!(display.contains("docker exec -it -u 65534:65534 -w /app web bash"));
         assert_eq!(
@@ -430,6 +498,7 @@ mod tests {
             mode: ConnectionMode::Auto,
             resolved_target: ResolvedTarget::Windows,
             wsl_distro: None,
+            ssh_target_id: None,
             endpoint: "//./pipe/docker_engine".into(),
             error: None,
             hint: None,
@@ -447,15 +516,16 @@ mod tests {
             user: None,
         };
 
-        let (display_cfg, _, _) = build_cli_command(&req, &status, "auto", Some("node")).unwrap();
+        let (display_cfg, _, _) =
+            build_cli_command(&req, &status, "auto", Some("node"), None).unwrap();
         assert!(display_cfg.contains("docker exec -it -u node web sh"));
 
         let (display_root_cfg, _, _) =
-            build_cli_command(&req, &status, "auto", Some("root")).unwrap();
+            build_cli_command(&req, &status, "auto", Some("root"), None).unwrap();
         assert!(display_root_cfg.contains("docker exec -it -u 65534:65534 web sh"));
 
         let (display_uid0_cfg, _, _) =
-            build_cli_command(&req, &status, "auto", Some("0")).unwrap();
+            build_cli_command(&req, &status, "auto", Some("0"), None).unwrap();
         assert!(display_uid0_cfg.contains("docker exec -it -u 65534:65534 web sh"));
     }
 
@@ -470,7 +540,7 @@ mod tests {
                 shell: Some("sh".into()),
                 user: Some(bad.into()),
             };
-            assert!(build_cli_command(&req, &status, "auto", Some("node")).is_err());
+            assert!(build_cli_command(&req, &status, "auto", Some("node"), None).is_err());
         }
     }
 
@@ -484,8 +554,41 @@ mod tests {
             shell: None,
             user: None,
         };
-        let (display, _, _) = build_cli_command(&req, &status, "auto", None).unwrap();
+        let (display, _, _) = build_cli_command(&req, &status, "auto", None, None).unwrap();
         assert!(display.contains("docker run --rm -it -v pgdata:/volume -w /volume busybox:musl sh"));
+    }
+
+    #[test]
+    fn builds_ssh_cli_command_and_disables_host_path_reveal() {
+        let status = DockerEngineStatus {
+            connected: true,
+            connecting: Some(false),
+            target_label: "SSH · Prod".into(),
+            mode: ConnectionMode::Ssh,
+            resolved_target: ResolvedTarget::Ssh,
+            wsl_distro: None,
+            ssh_target_id: Some("vps-1".into()),
+            endpoint: "ssh://deploy@vps.example.com:2222/run/user/1000/docker.sock".into(),
+            error: None,
+            hint: None,
+        };
+        let spec = parse_ssh_url(&status.endpoint, Some("/keys/prod"), None).unwrap();
+        let req = ExternalTerminalRequest {
+            target: "container".into(),
+            id_or_name: "api".into(),
+            workdir: Some("/srv/my app".into()),
+            shell: Some("sh".into()),
+            user: Some("app".into()),
+        };
+        let (_display, argv, _) =
+            build_cli_command(&req, &status, "auto", None, Some(&spec)).unwrap();
+        assert!(argv.contains(&"-t".to_string()));
+        assert!(argv.windows(2).any(|w| w == ["-p", "2222"]));
+        assert!(argv.windows(2).any(|w| w == ["-i", "/keys/prod"]));
+        assert_eq!(argv[argv.len() - 3], "--");
+        assert_eq!(argv[argv.len() - 2], "deploy@vps.example.com");
+        assert!(argv[argv.len() - 1].contains("docker -H unix:///run/user/1000/docker.sock exec -it -u app -w '/srv/my app' api sh"));
+        assert_eq!(resolve_host_open_path("/var/lib/data", &status), None);
     }
 
     #[test]

@@ -7,6 +7,7 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
+  Server,
   Terminal as TerminalIcon,
   TerminalSquare,
   Trash2,
@@ -36,6 +37,8 @@ function renderShellIcon(kind: HostShellKind, className = 'w-3.5 h-3.5'): React.
       return <TerminalSquare className={`${className} text-success`} />
     case 'linux':
       return <TerminalIcon className={`${className} text-accent`} />
+    case 'ssh':
+      return <Server className={`${className} text-accent`} />
   }
 }
 
@@ -47,6 +50,8 @@ function shellKindBadge(kind: HostShellKind): { label: string; variant: 'accent'
       return { label: 'WSL', variant: 'success' }
     case 'linux':
       return { label: 'Linux', variant: 'accent' }
+    case 'ssh':
+      return { label: 'SSH', variant: 'accent' }
   }
 }
 
@@ -140,8 +145,11 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
       }
     }
 
-    // If active engine is WSL, prefer that distro; otherwise pick the default shell
+    // If active engine is WSL or SSH, prefer that profile; otherwise pick the default shell
     const preferred =
+      (engineStatus?.resolvedTarget === 'ssh' && engineStatus.sshTargetId
+        ? profiles.find((p) => p.sshTargetId === engineStatus.sshTargetId)
+        : undefined) ??
       (engineStatus?.resolvedTarget === 'wsl' && engineStatus.wslDistro
         ? profiles.find((p) => p.wslDistro === engineStatus.wslDistro)
         : undefined) ??
@@ -155,6 +163,7 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
     profiles,
     engineStatus?.resolvedTarget,
     engineStatus?.wslDistro,
+    engineStatus?.sshTargetId,
     pendingHostTerminalProfileId,
     clearPendingHostTerminalProfile,
     openNewTab
@@ -250,6 +259,7 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
   const windowsProfiles = profiles.filter((p) => p.kind === 'windows')
   const wslProfiles = profiles.filter((p) => p.kind === 'wsl')
   const linuxProfiles = profiles.filter((p) => p.kind === 'linux')
+  const sshProfiles = profiles.filter((p) => p.kind === 'ssh')
 
   const quickCommands = useMemo(() => {
     if (!activeTab) return []
@@ -342,6 +352,35 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
               <span className="text-[10px] font-mono text-secondary truncate">
                 {p.shell}
               </span>
+            </button>
+          ))}
+        </>
+      )}
+
+      {sshProfiles.length > 0 && (
+        <>
+          {(windowsProfiles.length > 0 || wslProfiles.length > 0 || linuxProfiles.length > 0) && (
+            <div className="my-1 border-t border-border" />
+          )}
+          <div className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Remote SSH Hosts
+          </div>
+          {sshProfiles.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => openNewTab(p)}
+              className="w-full flex items-center justify-between px-3 py-1.5 text-xs hover:bg-elevated text-primary text-left gap-2"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                {renderShellIcon(p.kind)}
+                <span className="truncate font-medium">{p.label}</span>
+              </span>
+              {p.subtitle && (
+                <span className="text-[10px] font-mono text-secondary truncate shrink-0">
+                  {p.subtitle}
+                </span>
+              )}
             </button>
           ))}
         </>
@@ -454,14 +493,14 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
                 value={cwdDraft}
                 onChange={(e) => setCwdDraft(e.target.value)}
                 placeholder={
-                  activeTab.profile.kind === 'wsl'
-                    ? 'working dir (e.g. ~ or /home/user)'
+                  activeTab.profile.kind === 'wsl' || activeTab.profile.kind === 'ssh'
+                    ? 'working dir (e.g. ~ or /srv/app)'
                     : 'working directory (optional)'
                 }
                 title="Working directory (press Enter to restart shell in this folder)"
                 className="px-2 py-1 rounded bg-base border border-border text-primary font-mono w-52 text-xs"
               />
-              {activeTab.profile.kind !== 'wsl' && (
+              {activeTab.profile.kind !== 'wsl' && activeTab.profile.kind !== 'ssh' && (
                 <button
                   type="button"
                   onClick={() => void handleBrowseFolder()}
@@ -546,13 +585,18 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
           />
         </div>
       ) : (
-        <div className="flex-1 min-h-0 relative">
+        <div className="flex-1 min-h-0 relative overflow-hidden">
           {tabs.map((tab) => {
             const active = tab.id === activeTabId
             return (
               <div
                 key={tab.id}
-                className={active ? 'w-full h-full' : 'hidden'}
+                aria-hidden={!active}
+                className={
+                  active
+                    ? 'absolute inset-0 overflow-hidden'
+                    : 'absolute inset-0 overflow-hidden invisible pointer-events-none opacity-0'
+                }
               >
                 <HostTerminalPane
                   ref={(instance) => {

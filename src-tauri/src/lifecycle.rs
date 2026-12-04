@@ -7,6 +7,7 @@ use dockyard_domain::{
     AppSettingsPatch, ConnectionMode, DockerConnectionConfigPatch, StackOpStatusEvent,
     StackOutputChunk,
 };
+use dockyard_mcp::approval::McpApprovalEvent;
 
 use crate::events;
 use crate::platform::startup::apply_launch_at_startup;
@@ -90,6 +91,7 @@ pub fn setup_app(
                                     mode: None,
                                     wsl_distro: Some(distro.clone()),
                                     custom_host: None,
+                                    ..Default::default()
                                 }),
                                 ..Default::default()
                             });
@@ -137,6 +139,25 @@ pub fn setup_app(
     tauri::async_runtime::spawn(async move {
         while let Ok(evt) = stack_status_rx.recv().await {
             let _ = app_sstat.emit(events::STACKS_OP_STATUS, evt);
+        }
+    });
+
+    // Forward MCP Safe Mode approval events
+    let mut mcp_rx = app_state.mcp.subscribe_approvals();
+    let app_mcp = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Ok(evt) = mcp_rx.recv().await {
+            match evt {
+                McpApprovalEvent::Requested(req) => {
+                    let body = format!("{} — {}", req.tool_name, req.summary);
+                    let _ = app_mcp.emit(events::MCP_APPROVAL_REQUESTED, req);
+                    show_main_window(&app_mcp);
+                    notify_tray(&app_mcp, "MCP Approval Required", &body);
+                }
+                McpApprovalEvent::Resolved(res) => {
+                    let _ = app_mcp.emit(events::MCP_APPROVAL_RESOLVED, res);
+                }
+            }
         }
     });
 

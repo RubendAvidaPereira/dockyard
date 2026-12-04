@@ -5,6 +5,8 @@ import {
   Copy,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   File,
   FileCode2,
   Folder,
@@ -14,11 +16,13 @@ import {
   RefreshCw,
   Save,
   Search,
+  Shield,
   Terminal,
   Trash2,
   Upload,
   X
 } from 'lucide-react'
+import { isEnvFilePath, redactEnvFileContent, redactText } from '@/domain/redaction'
 import type {
   ContainerMount,
   FsEntry,
@@ -27,6 +31,7 @@ import type {
   FsWriteFileRequest
 } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
+import { useSettings } from '@/hooks/useDockerQueries'
 import { formatBytes } from '@/utils/format'
 import { Badge, Button, Modal } from '@/components/ui'
 
@@ -88,6 +93,8 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   onClickMount
 }) => {
   const { addToast } = useAppStore()
+  const { data: settings } = useSettings()
+  const maskSecrets = settings?.redactSecretsInUi ?? true
 
   const [currentPath, setCurrentPath] = useState(initialPath || '/')
   const [pathInput, setPathInput] = useState(initialPath || '/')
@@ -100,6 +107,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [fileData, setFileData] = useState<FsReadFileResult | null>(null)
   const [fileLoading, setFileLoading] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [revealSecrets, setRevealSecrets] = useState(false)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -136,6 +144,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     async (entry: FsEntry) => {
       setSelectedEntry(entry)
       setEditing(false)
+      setRevealSecrets(false)
       setFileLoading(true)
       setFileData(null)
       try {
@@ -278,6 +287,20 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
     if (!q) return entries
     return entries.filter((e) => e.name.toLowerCase().includes(q))
   }, [listResult, filter])
+
+  const redactedPreview = useMemo(() => {
+    if (!fileData || fileData.isBinary) {
+      return { text: '', count: 0 }
+    }
+    return isEnvFilePath(fileData.path)
+      ? redactEnvFileContent(fileData.content)
+      : redactText(fileData.content)
+  }, [fileData])
+
+  const isPreviewMasked = Boolean(
+    fileData && !fileData.isBinary && !editing && maskSecrets && !revealSecrets && redactedPreview.count > 0
+  )
+  const previewText = fileData ? (isPreviewMasked ? redactedPreview.text : fileData.content) : ''
 
   return (
     <div className="flex flex-col h-full">
@@ -555,8 +578,11 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                     size="sm"
                     variant="ghost"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(fileData.content)
-                      addToast({ title: 'File content copied', variant: 'success' })
+                      await navigator.clipboard.writeText(previewText)
+                      addToast({
+                        title: isPreviewMasked ? 'Redacted content copied' : 'File content copied',
+                        variant: 'success'
+                      })
                     }}
                     title="Copy content"
                   >
@@ -584,6 +610,34 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                 </Button>
               </div>
             </div>
+
+            {fileData && !fileData.isBinary && !editing && maskSecrets && redactedPreview.count > 0 && (
+              <div className="px-4 py-1.5 bg-accent-soft/50 border-b border-accent/25 text-[11px] text-primary flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-accent shrink-0" />
+                  {revealSecrets
+                    ? `Showing ${redactedPreview.count} unmasked secret value(s)`
+                    : `${redactedPreview.count} secret value(s) auto-masked`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRevealSecrets((v) => !v)}
+                  className="inline-flex items-center gap-1 text-accent hover:underline font-medium shrink-0"
+                >
+                  {revealSecrets ? (
+                    <>
+                      <EyeOff className="w-3 h-3" />
+                      Mask
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="w-3 h-3" />
+                      Reveal
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
             <div className="flex-1 min-h-0 overflow-auto p-4">
               {fileLoading ? (
@@ -621,7 +675,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
                 />
               ) : (
                 <pre className="text-xs font-mono text-primary whitespace-pre-wrap break-words leading-relaxed">
-                  {fileData.content || '(empty file)'}
+                  {previewText || '(empty file)'}
                 </pre>
               )}
             </div>

@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import AnsiToHtml from 'ansi-to-html'
-import { ArrowDownToLine, Copy, Download, Search, Trash2 } from 'lucide-react'
+import { ArrowDownToLine, Copy, Download, Search, Shield, ShieldOff, Trash2 } from 'lucide-react'
+import { redactText } from '@/domain/redaction'
 import type { LogChunk } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useSettings } from '@/hooks/useDockerQueries'
@@ -27,6 +28,14 @@ export const LogsTab: React.FC<LogsTabProps> = ({ containerId }) => {
   const [streamFilter, setStreamFilter] = useState<'all' | 'stdout' | 'stderr'>('all')
   const [showTimestamps, setShowTimestamps] = useState(true)
   const [follow, setFollow] = useState(true)
+  const [maskSecrets, setMaskSecrets] = useState(() => settings?.redactSecretsInUi ?? true)
+  const userToggledMaskRef = useRef(false)
+
+  useEffect(() => {
+    if (!userToggledMaskRef.current && settings?.redactSecretsInUi !== undefined) {
+      setMaskSecrets(settings.redactSecretsInUi)
+    }
+  }, [settings?.redactSecretsInUi])
 
   const containerRef = useRef<HTMLDivElement>(null)
   const nextIdRef = useRef(1)
@@ -127,12 +136,14 @@ export const LogsTab: React.FC<LogsTabProps> = ({ containerId }) => {
 
   const filteredLines = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return lines.filter((l) => {
-      if (streamFilter !== 'all' && l.stream !== streamFilter) return false
-      if (q && !l.text.toLowerCase().includes(q)) return false
-      return true
-    })
-  }, [lines, search, streamFilter])
+    return lines
+      .filter((l) => {
+        if (streamFilter !== 'all' && l.stream !== streamFilter) return false
+        if (q && !l.text.toLowerCase().includes(q)) return false
+        return true
+      })
+      .map((l) => (maskSecrets ? { ...l, text: redactText(l.text).text } : l))
+  }, [lines, search, streamFilter, maskSecrets])
 
   const handleCopy = async (): Promise<void> => {
     await navigator.clipboard.writeText(filteredLines.map((l) => l.text).join('\n'))
@@ -201,6 +212,17 @@ export const LogsTab: React.FC<LogsTabProps> = ({ containerId }) => {
           >
             <ArrowDownToLine className="w-3.5 h-3.5" />
             Follow
+          </Button>
+          <Button
+            size="sm"
+            variant={maskSecrets ? 'primary' : 'ghost'}
+            onClick={() => {
+              userToggledMaskRef.current = true
+              setMaskSecrets((v) => !v)
+            }}
+            title={maskSecrets ? 'Secret masking enabled (click to show raw secrets)' : 'Secret masking disabled'}
+          >
+            {maskSecrets ? <Shield className="w-3.5 h-3.5" /> : <ShieldOff className="w-3.5 h-3.5" />}
           </Button>
           <Button size="sm" variant="ghost" onClick={handleCopy} title="Copy logs">
             <Copy className="w-3.5 h-3.5" />

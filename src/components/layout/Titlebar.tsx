@@ -7,8 +7,10 @@ import {
   Minus,
   Monitor,
   Moon,
+  Plus,
   RefreshCw,
   Search,
+  Server,
   Square,
   Sun,
   TerminalSquare,
@@ -19,7 +21,7 @@ import dockyardIcon from '@/assets/dockyard-icon.png'
 import type { DockerConnectionConfig } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useAppUpdater } from '@/hooks/useAppUpdater'
-import { useEngineStatus, usePlatformInfo, useWslDistros } from '@/hooks/useDockerQueries'
+import { useEngineStatus, usePlatformInfo, useSettings, useWslDistros } from '@/hooks/useDockerQueries'
 
 export const Titlebar: React.FC = () => {
   const {
@@ -29,6 +31,7 @@ export const Titlebar: React.FC = () => {
     setTheme,
     setCommandPaletteOpen,
     openHostTerminal,
+    setActiveNav,
     activeHostTerminalCount,
     addToast
   } = useAppStore()
@@ -36,6 +39,8 @@ export const Titlebar: React.FC = () => {
   const isLinux = platform?.os === 'linux'
   const supportsWsl = platform?.supportsWsl ?? !isLinux
   const { data: engineStatus, refetch: refetchStatus } = useEngineStatus()
+  const { data: settings } = useSettings()
+  const sshTargets = settings?.sshTargets ?? []
   const { data: wslDistros = [], refetch: refetchDistros } = useWslDistros(supportsWsl)
   const {
     status: updateStatus,
@@ -149,8 +154,8 @@ export const Titlebar: React.FC = () => {
             className="h-7 flex items-center gap-1.5 px-2.5 py-0 rounded-md text-xs bg-surface hover:bg-elevated border border-border text-primary transition-colors"
             title={
               isLinux
-                ? 'Switch Docker Engine (Local Socket / Custom)'
-                : 'Switch Docker Engine (Windows / WSL2)'
+                ? 'Switch Docker Engine (Local Socket / SSH / Custom)'
+                : 'Switch Docker Engine (Windows / WSL2 / SSH)'
             }
           >
             <span
@@ -169,7 +174,7 @@ export const Titlebar: React.FC = () => {
           </button>
 
           {dropdownOpen && (
-            <div className="absolute left-0 mt-1.5 w-64 rounded-xl bg-surface border border-border shadow-xl py-1.5 z-50">
+            <div className="absolute left-0 mt-1.5 w-72 rounded-xl bg-surface border border-border shadow-xl py-1.5 z-50">
               <div className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-secondary">
                 Docker Engine Target
               </div>
@@ -245,6 +250,56 @@ export const Titlebar: React.FC = () => {
                   ))}
                 </>
               )}
+
+              {sshTargets.length > 0 && (
+                <>
+                  <div className="my-1 border-t border-border" />
+                  <div className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-secondary">
+                    Remote SSH Targets
+                  </div>
+                  {sshTargets.map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() =>
+                        handleSwitchEngine({
+                          mode: 'ssh',
+                          sshTargetId: t.id,
+                          sshHost: t.url,
+                          sshAuthMethod: t.authMethod ?? 'key',
+                          sshIdentityFile: t.identityFile,
+                          sshRemoteSocket: t.remoteSocket
+                        })
+                      }
+                      className="w-full flex items-center justify-between px-3 py-2 text-xs hover:bg-elevated text-primary text-left gap-2"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Server className="w-3.5 h-3.5 text-accent shrink-0" />
+                        <span className="min-w-0">
+                          <span className="block truncate font-medium">{t.name}</span>
+                          <span className="block truncate text-[10px] font-mono text-secondary">
+                            {t.url}
+                          </span>
+                        </span>
+                      </span>
+                      {engineStatus?.mode === 'ssh' && engineStatus?.sshTargetId === t.id && (
+                        <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                </>
+              )}
+
+              <div className="my-1 border-t border-border" />
+              <button
+                onClick={() => {
+                  setDropdownOpen(false)
+                  setActiveNav('hosts')
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-xs hover:bg-elevated text-accent text-left font-medium"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                Manage Hosts &amp; SSH Targets...
+              </button>
             </div>
           )}
         </div>

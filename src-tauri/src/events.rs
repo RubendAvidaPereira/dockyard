@@ -21,3 +21,5 @@ pub const STACKS_OP_STATUS: &str = "stacks:op-status";
 pub const WINDOW_NAVIGATE: &str = "window:navigate";
 pub const SETTINGS_CHANGED: &str = "settings:changed";
 pub const UPDATER_PROGRESS: &str = "updater:progress";
+pub const MCP_APPROVAL_REQUESTED: &str = "mcp:approval-requested";
+pub const MCP_APPROVAL_RESOLVED: &str = "mcp:approval-resolved";

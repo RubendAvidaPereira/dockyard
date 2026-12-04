@@ -6,6 +6,7 @@ pub mod host_terminal;
 pub mod images;
 pub mod logs;
 pub mod networks;
+pub mod redaction;
 pub mod stacks;
 pub mod streams;
 pub mod system;

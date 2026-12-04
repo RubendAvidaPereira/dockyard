@@ -99,6 +99,7 @@ pub fn build_compose_invocation(
     env_file_path: Option<&str>,
     subcommand_args: &[String],
     use_v1_binary: bool,
+    docker_host_override: Option<&str>,
 ) -> ComposeInvocation {
     let is_wsl = target.resolved_target == ResolvedTarget::Wsl && target.wsl_distro.is_some();
     let resolved_compose = if is_wsl {
@@ -154,7 +155,21 @@ pub fn build_compose_invocation(
     }
 
     let mut env = HashMap::new();
-    if target.resolved_target == ResolvedTarget::Custom && !target.endpoint.is_empty() {
+    if target.resolved_target == ResolvedTarget::Ssh {
+        if let Some(host) = docker_host_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let cli_host = if let Some(rest) = host.strip_prefix("http://") {
+                format!("tcp://{rest}")
+            } else {
+                host.to_string()
+            };
+            env.insert("DOCKER_HOST".to_string(), cli_host);
+        } else if !target.endpoint.is_empty() {
+            env.insert("DOCKER_HOST".to_string(), target.endpoint.clone());
+        }
+    } else if target.resolved_target == ResolvedTarget::Custom && !target.endpoint.is_empty() {
         env.insert("DOCKER_HOST".to_string(), target.endpoint.clone());
     }
 
@@ -246,6 +261,7 @@ pub async fn run_compose_command<F>(
     working_dir: &str,
     env_file_path: Option<&str>,
     subcommand_args: &[String],
+    docker_host_override: Option<&str>,
     mut on_output: F,
 ) -> Result<i32, String>
 where
@@ -259,6 +275,7 @@ where
         env_file_path,
         subcommand_args,
         false,
+        docker_host_override,
     );
 
     let is_wsl = target.resolved_target == ResolvedTarget::Wsl && target.wsl_distro.is_some();
@@ -276,6 +293,7 @@ where
                     env_file_path,
                     subcommand_args,
                     true,
+                    docker_host_override,
                 );
                 let (v1_code, _) = spawn_and_stream_compose(&v1_inv, &mut on_output).await?;
                 return Ok(v1_code);
@@ -292,6 +310,7 @@ where
                     env_file_path,
                     subcommand_args,
                     true,
+                    docker_host_override,
                 );
                 if let Ok((v1_code, _)) = spawn_and_stream_compose(&v1_inv, &mut on_output).await {
                     return Ok(v1_code);
@@ -326,6 +345,7 @@ mod tests {
             mode: ConnectionMode::Wsl,
             resolved_target: ResolvedTarget::Wsl,
             wsl_distro: Some("Ubuntu".into()),
+            ssh_target_id: None,
             endpoint: "wsl://Ubuntu/var/run/docker.sock".into(),
             error: None,
             hint: None,
@@ -338,6 +358,7 @@ mod tests {
             None,
             &["up".into(), "-d".into()],
             false,
+            None,
         );
         assert_eq!(inv.command, "wsl.exe");
         assert_eq!(inv.args[0..5], ["-d", "Ubuntu", "--exec", "sh", "-c"]);
@@ -354,6 +375,37 @@ mod tests {
                 "up",
                 "-d"
             ]
+        );
+    }
+
+    #[test]
+    fn builds_ssh_compose_invocation_with_tunnel_docker_host() {
+        let status = DockerEngineStatus {
+            connected: true,
+            connecting: Some(false),
+            target_label: "SSH · Prod VPS".into(),
+            mode: ConnectionMode::Ssh,
+            resolved_target: ResolvedTarget::Ssh,
+            wsl_distro: None,
+            ssh_target_id: Some("vps-1".into()),
+            endpoint: "ssh://deploy@vps.example.com".into(),
+            error: None,
+            hint: None,
+        };
+        let inv = build_compose_invocation(
+            &status,
+            "my-stack",
+            "/tmp/compose.yml",
+            "/tmp",
+            None,
+            &["ps".into()],
+            false,
+            Some("http://127.0.0.1:51234"),
+        );
+        assert_eq!(inv.command, "docker");
+        assert_eq!(
+            inv.env.get("DOCKER_HOST").map(String::as_str),
+            Some("tcp://127.0.0.1:51234")
         );
     }
 }

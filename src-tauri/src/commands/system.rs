@@ -7,8 +7,8 @@ use dockyard_core::infrastructure::external_terminal::{
     get_cli_command_info, open_external_terminal, resolve_host_open_path,
 };
 use dockyard_domain::{
-    AppSettings, AppSettingsPatch, CliCommandInfo, ExternalTerminalRequest, McpServerStatus,
-    PlatformInfo,
+    AppSettings, AppSettingsPatch, CliCommandInfo, ExternalTerminalRequest, McpApprovalRequest,
+    McpApprovalResolution, McpServerStatus, PlatformInfo,
 };
 
 use crate::platform::startup::apply_launch_at_startup;
@@ -48,6 +48,23 @@ pub async fn mcp_status(state: State<'_, AppState>) -> Result<McpServerStatus, S
 #[tauri::command]
 pub async fn mcp_generate_token() -> Result<String, String> {
     Ok(generate_mcp_auth_token())
+}
+
+#[tauri::command]
+pub async fn mcp_approvals_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<McpApprovalRequest>, String> {
+    Ok(state.mcp.list_pending_approvals().await)
+}
+
+#[tauri::command]
+pub async fn mcp_approval_respond(
+    state: State<'_, AppState>,
+    id: String,
+    approved: bool,
+    reason: Option<String>,
+) -> Result<McpApprovalResolution, String> {
+    state.mcp.resolve_approval(&id, approved, reason).await
 }
 
 #[tauri::command]
@@ -153,5 +170,17 @@ pub async fn host_pick_save_path(
         .set_title("Save File")
         .set_file_name(&default_name)
         .blocking_save_file();
+    Ok(picked.map(|p| p.to_string()))
+}
+
+#[tauri::command]
+pub async fn host_pick_ssh_key_file(app: AppHandle) -> Result<Option<String>, String> {
+    let mut builder = app.dialog().file().set_title("Select SSH Private Key");
+    if let Some(ssh_dir) =
+        dockyard_core::infrastructure::ssh::user_ssh_dir().filter(|p| p.is_dir())
+    {
+        builder = builder.set_directory(ssh_dir);
+    }
+    let picked = builder.blocking_pick_file();
     Ok(picked.map(|p| p.to_string()))
 }

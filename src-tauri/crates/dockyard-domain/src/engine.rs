@@ -8,7 +8,76 @@ pub enum ConnectionMode {
     Windows,
     Wsl,
     Unix,
+    Ssh,
     Custom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum SshAuthMethod {
+    #[default]
+    Key,
+    Password,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshEngineTarget {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub auth_method: SshAuthMethod,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_socket: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_saved_password: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshConfigHostInfo {
+    pub alias: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_file: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshTargetTestRequest {
+    pub url: String,
+    #[serde(default)]
+    pub auth_method: SshAuthMethod,
+    pub identity_file: Option<String>,
+    pub remote_socket: Option<String>,
+    pub password: Option<String>,
+    pub target_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshTargetTestResult {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -19,6 +88,18 @@ pub struct DockerConnectionConfig {
     pub wsl_distro: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_auth_method: Option<SshAuthMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_identity_file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_remote_socket: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub ssh_password: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -27,6 +108,11 @@ pub struct DockerConnectionConfigPatch {
     pub mode: Option<ConnectionMode>,
     pub wsl_distro: Option<String>,
     pub custom_host: Option<String>,
+    pub ssh_target_id: Option<String>,
+    pub ssh_host: Option<String>,
+    pub ssh_auth_method: Option<SshAuthMethod>,
+    pub ssh_identity_file: Option<String>,
+    pub ssh_remote_socket: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,6 +134,7 @@ pub enum ResolvedTarget {
     Windows,
     Wsl,
     Unix,
+    Ssh,
     Custom,
     #[default]
     None,
@@ -64,6 +151,8 @@ pub struct DockerEngineStatus {
     pub resolved_target: ResolvedTarget,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wsl_distro: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_target_id: Option<String>,
     pub endpoint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,

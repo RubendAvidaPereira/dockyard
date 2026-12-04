@@ -17,6 +17,7 @@ export type UpdateStatus =
 
 export type NavSection =
   | 'dashboard'
+  | 'hosts'
   | 'containers'
   | 'stacks'
   | 'logs'

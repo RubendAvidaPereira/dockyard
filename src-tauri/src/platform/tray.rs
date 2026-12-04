@@ -64,6 +64,7 @@ pub async fn build_tray_menu(
 
     let nav_sub = SubmenuBuilder::new(app, "Open Page")
         .item(&MenuItemBuilder::with_id("nav:dashboard", "Dashboard").build(app)?)
+        .item(&MenuItemBuilder::with_id("nav:hosts", "Hosts").build(app)?)
         .item(&MenuItemBuilder::with_id("nav:containers", "Containers").build(app)?)
         .item(&MenuItemBuilder::with_id("nav:stacks", "Stacks").build(app)?)
         .item(&MenuItemBuilder::with_id("nav:logs", "Logs").build(app)?)
@@ -122,6 +123,21 @@ pub async fn build_tray_menu(
         );
     }
 
+    if !settings.ssh_targets.is_empty() {
+        engine_sub = engine_sub.separator();
+        for target in &settings.ssh_targets {
+            let checked = status.mode == ConnectionMode::Ssh
+                && status.ssh_target_id.as_deref() == Some(target.id.as_str());
+            let item = CheckMenuItemBuilder::with_id(
+                format!("engine:ssh:{}", target.id),
+                format!("SSH · {}", target.name),
+            )
+            .checked(checked)
+            .build(app)?;
+            engine_sub = engine_sub.item(&item);
+        }
+    }
+
     let engine_submenu = engine_sub.build()?;
 
     let reconnect_item = MenuItemBuilder::with_id("tray:reconnect", "Reconnect Engine").build(app)?;
@@ -129,6 +145,9 @@ pub async fn build_tray_menu(
     let mcp_label = format!("MCP Server (:{})", settings.mcp.port);
     let mcp_toggle = CheckMenuItemBuilder::with_id("tray:mcp-toggle", &mcp_label)
         .checked(mcp_status.running)
+        .build(app)?;
+    let mcp_safe_mode = CheckMenuItemBuilder::with_id("tray:mcp-safe-mode", "MCP Safe Mode")
+        .checked(settings.mcp.safe_mode)
         .build(app)?;
     let mcp_copy_config =
         MenuItemBuilder::with_id("tray:mcp-copy-config", "Copy MCP Config").build(app)?;
@@ -156,6 +175,7 @@ pub async fn build_tray_menu(
         .item(&reconnect_item)
         .separator()
         .item(&mcp_toggle)
+        .item(&mcp_safe_mode)
         .item(&mcp_copy_config)
         .item(&mcp_copy_endpoint)
         .separator()
@@ -344,31 +364,48 @@ async fn handle_tray_menu_action(app: &AppHandle, state: &AppState, id: &str) {
         || id == "engine:windows"
         || id == "engine:unix"
         || id.starts_with("engine:wsl:")
+        || id.starts_with("engine:ssh:")
     {
         let cfg = if id == "engine:auto" {
             DockerConnectionConfig {
                 mode: ConnectionMode::Auto,
-                wsl_distro: None,
-                custom_host: None,
+                ..Default::default()
             }
         } else if id == "engine:windows" {
             DockerConnectionConfig {
                 mode: ConnectionMode::Windows,
-                wsl_distro: None,
-                custom_host: None,
+                ..Default::default()
             }
         } else if id == "engine:unix" {
             DockerConnectionConfig {
                 mode: ConnectionMode::Unix,
-                wsl_distro: None,
-                custom_host: None,
+                ..Default::default()
+            }
+        } else if let Some(target_id) = id.strip_prefix("engine:ssh:") {
+            let settings = load_settings();
+            if let Some(target) = settings.ssh_targets.into_iter().find(|t| t.id == target_id) {
+                DockerConnectionConfig {
+                    mode: ConnectionMode::Ssh,
+                    ssh_target_id: Some(target.id),
+                    ssh_host: Some(target.url),
+                    ssh_auth_method: Some(target.auth_method),
+                    ssh_identity_file: target.identity_file,
+                    ssh_remote_socket: target.remote_socket,
+                    ..Default::default()
+                }
+            } else {
+                DockerConnectionConfig {
+                    mode: ConnectionMode::Ssh,
+                    ssh_target_id: Some(target_id.to_string()),
+                    ..Default::default()
+                }
             }
         } else {
             let distro = id.trim_start_matches("engine:wsl:").to_string();
             DockerConnectionConfig {
                 mode: ConnectionMode::Wsl,
                 wsl_distro: Some(distro),
-                custom_host: None,
+                ..Default::default()
             }
         };
         state.cleanup_active_sessions().await;
@@ -377,6 +414,11 @@ async fn handle_tray_menu_action(app: &AppHandle, state: &AppState, id: &str) {
                 mode: Some(cfg.mode),
                 wsl_distro: cfg.wsl_distro.clone(),
                 custom_host: cfg.custom_host.clone(),
+                ssh_target_id: cfg.ssh_target_id.clone(),
+                ssh_host: cfg.ssh_host.clone(),
+                ssh_auth_method: cfg.ssh_auth_method,
+                ssh_identity_file: cfg.ssh_identity_file.clone(),
+                ssh_remote_socket: cfg.ssh_remote_socket.clone(),
             }),
             ..Default::default()
         });
@@ -417,8 +459,7 @@ async fn handle_tray_menu_action(app: &AppHandle, state: &AppState, id: &str) {
         if let Ok(updated) = save_settings(AppSettingsPatch {
             mcp: Some(McpSettingsPatch {
                 enabled: Some(next_enabled),
-                port: None,
-                auth_token: None,
+                ..Default::default()
             }),
             ..Default::default()
         }) {
@@ -434,6 +475,32 @@ async fn handle_tray_menu_action(app: &AppHandle, state: &AppState, id: &str) {
                 };
                 notify_tray(app, "MCP Server", &msg);
             }
+        }
+        refresh_tray_menu(app, state).await;
+        return;
+    }
+
+    if id == "tray:mcp-safe-mode" {
+        let current = load_settings();
+        let next_safe_mode = !current.mcp.safe_mode;
+        if let Ok(updated) = save_settings(AppSettingsPatch {
+            mcp: Some(McpSettingsPatch {
+                safe_mode: Some(next_safe_mode),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }) {
+            let _ = state.mcp.apply_settings(updated.mcp).await;
+            let _ = app.emit(events::SETTINGS_CHANGED, ());
+            notify_tray(
+                app,
+                "MCP Safe Mode",
+                if next_safe_mode {
+                    "Enabled — destructive MCP calls require approval"
+                } else {
+                    "Disabled — destructive MCP calls run without approval"
+                },
+            );
         }
         refresh_tray_menu(app, state).await;
         return;

@@ -11,6 +11,9 @@ import {
   Lock,
   Power,
   Settings,
+  Shield,
+  ShieldCheck,
+  ShieldOff,
   Unlock
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
@@ -110,6 +113,9 @@ export const StatusFooter: React.FC = () => {
   const mcpRunning = mcpStatus?.running ?? false
   const mcpError = mcpStatus?.error
   const mcpEnabled = mcpStatus?.enabled ?? settings?.mcp?.enabled ?? false
+  const mcpSafeMode = mcpStatus?.safeMode ?? settings?.mcp?.safeMode ?? true
+  const mcpRedactSecrets = mcpStatus?.redactSecrets ?? settings?.mcp?.redactSecrets ?? true
+  const pendingApprovals = mcpStatus?.pendingApprovals ?? 0
 
   const handleToggleMcp = async (): Promise<void> => {
     setTogglingMcp(true)
@@ -119,7 +125,10 @@ export const StatusFooter: React.FC = () => {
         mcp: {
           enabled: nextEnabled,
           port: settings?.mcp?.port ?? mcpPort,
-          authToken: settings?.mcp?.authToken
+          authToken: settings?.mcp?.authToken,
+          safeMode: settings?.mcp?.safeMode ?? mcpSafeMode,
+          redactSecrets: settings?.mcp?.redactSecrets ?? mcpRedactSecrets,
+          approvalTimeoutSecs: settings?.mcp?.approvalTimeoutSecs
         }
       })
       await Promise.all([
@@ -143,6 +152,37 @@ export const StatusFooter: React.FC = () => {
     } catch (err) {
       addToast({
         title: 'Failed to update MCP server',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'danger'
+      })
+    } finally {
+      setTogglingMcp(false)
+    }
+  }
+
+  const handleToggleSafeMode = async (): Promise<void> => {
+    setTogglingMcp(true)
+    const nextSafeMode = !mcpSafeMode
+    try {
+      await window.harbor.updateSettings({
+        mcp: {
+          safeMode: nextSafeMode
+        }
+      })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.settings }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus })
+      ])
+      addToast({
+        title: nextSafeMode ? 'MCP Safe Mode enabled' : 'MCP Safe Mode disabled',
+        description: nextSafeMode
+          ? 'Destructive MCP calls require approval'
+          : 'Destructive MCP calls run without approval',
+        variant: nextSafeMode ? 'success' : 'warning'
+      })
+    } catch (err) {
+      addToast({
+        title: 'Failed to update MCP Safe Mode',
         description: err instanceof Error ? err.message : String(err),
         variant: 'danger'
       })
@@ -226,8 +266,19 @@ export const StatusFooter: React.FC = () => {
             <span className="font-medium text-primary">
               {mcpRunning ? `MCP :${mcpPort}` : mcpError ? 'MCP Error' : 'MCP Off'}
             </span>
+            {mcpRunning && mcpSafeMode && (
+              <ShieldCheck
+                className="w-3 h-3 text-success shrink-0"
+                aria-label="MCP Safe Mode enabled"
+              />
+            )}
             {mcpRunning && mcpStatus?.authEnabled && (
               <Lock className="w-3 h-3 text-accent shrink-0" />
+            )}
+            {pendingApprovals > 0 && (
+              <span className="px-1.5 py-0 rounded-full bg-warning-soft text-warning border border-warning/40 text-[10px] font-semibold animate-pulse">
+                {pendingApprovals}
+              </span>
             )}
           </button>
 
@@ -262,6 +313,27 @@ export const StatusFooter: React.FC = () => {
                     </>
                   )}
                 </div>
+                <div className="flex items-center gap-1 text-[10px] text-secondary">
+                  {mcpSafeMode ? (
+                    <>
+                      <ShieldCheck className="w-3 h-3 text-success" />
+                      <span>Safe Mode: approval required for destructive calls</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldOff className="w-3 h-3 text-warning" />
+                      <span>Safe Mode disabled</span>
+                    </>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 text-[10px] text-secondary">
+                  <Shield className={`w-3 h-3 ${mcpRedactSecrets ? 'text-accent' : 'text-muted'}`} />
+                  <span>
+                    {mcpRedactSecrets
+                      ? 'Secret redaction active on MCP responses'
+                      : 'MCP secret redaction disabled'}
+                  </span>
+                </div>
               </div>
 
               {mcpError && (
@@ -270,20 +342,36 @@ export const StatusFooter: React.FC = () => {
                 </p>
               )}
 
-              <Button
-                size="sm"
-                variant={mcpEnabled ? 'secondary' : 'primary'}
-                className="w-full"
-                disabled={togglingMcp}
-                onClick={() => void handleToggleMcp()}
-              >
-                <Power className="w-3.5 h-3.5" />
-                {togglingMcp
-                  ? 'Applying...'
-                  : mcpEnabled
-                    ? 'Stop MCP Server'
-                    : 'Start MCP Server'}
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant={mcpEnabled ? 'secondary' : 'primary'}
+                  className="flex-1"
+                  disabled={togglingMcp}
+                  onClick={() => void handleToggleMcp()}
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  {togglingMcp
+                    ? 'Applying...'
+                    : mcpEnabled
+                      ? 'Stop Server'
+                      : 'Start Server'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={mcpSafeMode ? 'secondary' : 'ghost'}
+                  disabled={togglingMcp}
+                  onClick={() => void handleToggleSafeMode()}
+                  title="Toggle MCP Safe Mode"
+                >
+                  {mcpSafeMode ? (
+                    <ShieldCheck className="w-3.5 h-3.5 text-success" />
+                  ) : (
+                    <ShieldOff className="w-3.5 h-3.5 text-warning" />
+                  )}
+                  Safe Mode
+                </Button>
+              </div>
 
               <div className="flex items-center gap-1.5 pt-1 border-t border-border">
                 <Button

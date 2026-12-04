@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "dockyard"
-version = "1.0.0"
+version = "1.0.3"
 dependencies = [
  "dockyard-core",
  "dockyard-domain",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "dockyard-core"
-version = "1.0.0"
+version = "1.0.3"
 dependencies = [
  "base64 0.22.1",
  "bollard",
@@ -1030,11 +1030,12 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "dockyard-domain"
-version = "1.0.0"
+version = "1.0.3"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -1043,9 +1044,10 @@ dependencies = [
 
 [[package]]
 name = "dockyard-mcp"
-version = "1.0.0"
+version = "1.0.3"
 dependencies = [
  "axum",
+ "chrono",
  "dockyard-core",
  "dockyard-domain",
  "rmcp",
@@ -1055,11 +1057,12 @@ dependencies = [
  "subtle",
  "tokio",
  "tokio-util",
+ "uuid",
 ]
 
 [[package]]
 name = "dockyard-mcp-stdio"
-version = "1.0.0"
+version = "1.0.3"
 dependencies = [
  "dockyard-core",
  "dockyard-mcp",

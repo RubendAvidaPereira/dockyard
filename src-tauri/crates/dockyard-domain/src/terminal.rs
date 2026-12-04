@@ -1,11 +1,14 @@
 use serde::{Deserialize, Serialize};
 
+use crate::engine::SshAuthMethod;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HostShellKind {
     Windows,
     Wsl,
     Linux,
+    Ssh,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -21,6 +24,14 @@ pub struct HostShellProfile {
     pub wsl_distro: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wsl_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_auth_method: Option<SshAuthMethod>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_identity_file: Option<String>,
     pub is_default: bool,
 }
 
