@@ -1,129 +1,61 @@
 name: Release (Windows & Linux)
 
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types:
-      - completed
-    branches:
-      - main
-  workflow_dispatch:
-    inputs:
-      bump:
-        description: 'Version bump mode (auto uses Conventional Commits since last v* tag)'
-        type: choice
-        required: false
-        default: auto
-        options:
-          - auto
-          - patch
-          - minor
-          - major
-      explicit_version:
-        description: 'Optional exact version override (e.g. 1.2.3)'
-        type: string
-        required: false
-        default: ''
-      require_signature:
-        description: 'Fail build if Authenticode signing secrets are missing'
-        type: boolean
-        required: false
-        default: false
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
 
 permissions:
   contents: write
 
 concurrency:
-  group: release-main
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   prepare-release:
-    name: Compute Version, Tag & Sync Develop
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_branch == 'main' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release):'))
+    name: Validate Version Tag on Main
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
-      should_release: ${{ steps.bump.outputs.should_release }}
-      version: ${{ steps.bump.outputs.version }}
-      tag: ${{ steps.bump.outputs.tag }}
-      previous_tag: ${{ steps.bump.outputs.previous_tag }}
-      sha: ${{ steps.commit.outputs.sha }}
+      should_release: ${{ steps.validate.outputs.should_release }}
+      version: ${{ steps.validate.outputs.version }}
+      tag: ${{ steps.validate.outputs.tag }}
+      previous_tag: ${{ steps.validate.outputs.previous_tag }}
+      sha: ${{ steps.validate.outputs.sha }}
 
     steps:
-      - name: Checkout main with full history
+      - name: Checkout tagged commit with full history
         uses: actions/checkout@v5
         with:
-          ref: main
           fetch-depth: 0
-          token: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Compute next semantic version and update manifests
-        id: bump
+      - name: Validate version tag and verify commit is on main
+        id: validate
         shell: bash
         run: |
-          ARGS=(--bump "${{ inputs.bump || 'auto' }}" --github-output)
-          if [ -n "${{ inputs.explicit_version }}" ]; then
-            ARGS+=(--version "${{ inputs.explicit_version }}")
+          TAG="${{ github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag '$TAG' must match vX.Y.Z (e.g. v1.2.3)."
+            exit 1
           fi
-          node scripts/bump-version.mjs "${ARGS[@]}"
-          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          VERSION="${BASH_REMATCH[1]}"
 
-      - name: Verify release tag does not already exist
-        shell: bash
-        run: |
-          TAG="${{ steps.bump.outputs.tag }}"
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "::error::Tag $TAG already exists on repository."
+          git fetch origin main --tags
+          if ! git merge-base --is-ancestor "${{ github.sha }}" origin/main; then
+            echo "::error::Tag $TAG (${{ github.sha }}) is not an ancestor of origin/main. Release tags must point to a commit on main."
             exit 1
           fi
 
-      - name: Commit version bump and push tag to main
-        id: commit
-        shell: bash
-        run: |
-          TAG="${{ steps.bump.outputs.tag }}"
-          VERSION="${{ steps.bump.outputs.version }}"
+          PREV_TAG=$(git tag --list 'v*.*.*' --merged "$TAG" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "$TAG" | head -n 1 || true)
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml
-          if ! git diff --cached --quiet; then
-            git commit -m "chore(release): $TAG [skip ci]"
-            git push origin HEAD:main
-          else
-            echo "Manifest files already at $VERSION; tagging current HEAD."
-          fi
-
-          git tag -a "$TAG" -m "Release $TAG"
-          git push origin "refs/tags/$TAG"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Best-effort fast-forward sync of develop
-        shell: bash
-        run: |
-          if git ls-remote --exit-code --heads origin develop >/dev/null 2>&1; then
-            git fetch origin develop
-            if git merge-base --is-ancestor origin/develop HEAD; then
-              git push origin HEAD:develop || echo "::warning::Could not fast-forward develop (branch protection or divergence)."
-            else
-              echo "::warning::develop has diverged from main; skipping automatic back-sync."
-            fi
-          else
-            echo "No remote develop branch found; skipping back-sync."
-          fi
+          {
+            echo "should_release=true"
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "previous_tag=$PREV_TAG"
+            echo "sha=${{ github.sha }}"
+          } >> "$GITHUB_OUTPUT"
 
   build-windows:
     name: Build Windows Installer (.msi) & Portable (.zip)
@@ -186,9 +118,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           TAURI_SIGNING_PUBLIC_KEY: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
         run: |
-          $signArgs = @{}
-          if ('${{ inputs.require_signature }}' -eq 'true') { $signArgs['RequireSignature'] = $true }
-          ./scripts/prepare-sidecar.ps1 -Profile release @signArgs
+          ./scripts/prepare-sidecar.ps1 -Profile release
 
           $buildArgs = @('tauri', 'build', '--bundles', 'msi')
           if ($env:TAURI_SIGNING_PRIVATE_KEY) {
@@ -207,9 +137,7 @@ jobs:
       - name: Build Windows Portable (.zip)
         shell: pwsh
         run: |
-          $signArgs = @{}
-          if ('${{ inputs.require_signature }}' -eq 'true') { $signArgs['RequireSignature'] = $true }
-          ./scripts/package-portable.ps1 @signArgs
+          ./scripts/package-portable.ps1
 
       - name: Stage unsigned Windows artifacts for SignPath
         if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
