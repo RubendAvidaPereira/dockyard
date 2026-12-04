@@ -142,6 +142,9 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Sync manifest versions to release tag
+        run: node scripts/bump-version.mjs --version "${{ needs.prepare-release.outputs.version }}"
+
       - name: TypeScript typecheck & Vitest
         run: |
           npm run typecheck
@@ -311,6 +314,9 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
+
+      - name: Sync manifest versions to release tag
+        run: node scripts/bump-version.mjs --version "${{ needs.prepare-release.outputs.version }}"
 
       - name: TypeScript typecheck & Vitest
         run: |
