@@ -34,7 +34,7 @@ import {
   useSettings,
   useSshConfigHosts
 } from '@/hooks/useDockerQueries'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 
 export const SshTargetsSection: React.FC = () => {
   const queryClient = useQueryClient()
@@ -468,9 +468,11 @@ export const SshTargetsSection: React.FC = () => {
                           })
                         }
                       >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${testingKey === target.id ? 'animate-spin' : ''}`}
-                        />
+                        {testingKey === target.id ? (
+                          <PulsingDot size="sm" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        )}
                         {testingKey === target.id ? 'Testing...' : 'Test'}
                       </Button>
                       <Button
@@ -557,7 +559,7 @@ export const SshTargetsSection: React.FC = () => {
               onClick={() => void refetchConfigHosts()}
               title="Rescan ~/.ssh/config"
             >
-              <RefreshCw className={`w-3 h-3 ${scanningConfig ? 'animate-spin' : ''}`} />
+              {scanningConfig ? <PulsingDot size="xs" /> : <RefreshCw className="w-3 h-3" />}
               Scan ~/.ssh/config
             </Button>
           </div>
@@ -854,9 +856,11 @@ export const SshTargetsSection: React.FC = () => {
                 })
               }}
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${testingKey === 'form' ? 'animate-spin' : ''}`}
-              />
+              {testingKey === 'form' ? (
+                <PulsingDot size="sm" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
               {testingKey === 'form' ? 'Testing...' : 'Test Connection'}
             </Button>
             <Button

@@ -28,7 +28,7 @@ import {
 import { useEngineStatsHistory } from '@/hooks/useEngineStatsHistory'
 import { useEngineUpdater } from '@/hooks/useEngineUpdater'
 import { formatBytes } from '@/utils/format'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 import { LiveTelemetryCharts } from '@/features/dashboard/components/LiveTelemetryCharts'
 import { ResourceChartsRow } from '@/features/dashboard/components/ResourceChartsRow'
 import { ContainersActivityRow } from '@/features/dashboard/components/ContainersActivityRow'
@@ -116,7 +116,7 @@ export const Dashboard: React.FC = () => {
               >
                 {engineUpdateBusy ? (
                   <>
-                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    <PulsingDot size="xs" />
                     <span>Updating Engine...</span>
                   </>
                 ) : (
@@ -163,7 +163,7 @@ export const Dashboard: React.FC = () => {
             onClick={handleRefresh}
             title="Refresh telemetry"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${infoFetching ? 'animate-spin' : ''}`} />
+            {infoFetching ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
           </Button>
         </div>
       </div>

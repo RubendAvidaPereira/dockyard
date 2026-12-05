@@ -1,7 +1,7 @@
 import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import type { HostShellProfile } from '@/domain/types'
+import type { HostShellProfile, ThemeColor, ThemeStyle } from '@/domain/types'
 import { getXTermTheme } from '@/utils/xtermTheme'
 
 export interface HostTerminalPaneHandle {
@@ -16,6 +16,8 @@ export interface HostTerminalPaneProps {
   isActive: boolean
   isVisible: boolean
   resolvedTheme: 'dark' | 'light'
+  themeStyle: ThemeStyle
+  themeColor: ThemeColor
   reconnectKey: number
   onStatusChange: (
     status: 'connecting' | 'running' | 'exited',
@@ -25,7 +27,20 @@ export interface HostTerminalPaneProps {
 }
 
 export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalPaneProps>(
-  ({ profile, cwd, isActive, isVisible, resolvedTheme, reconnectKey, onStatusChange }, ref) => {
+  (
+    {
+      profile,
+      cwd,
+      isActive,
+      isVisible,
+      resolvedTheme,
+      themeStyle,
+      themeColor,
+      reconnectKey,
+      onStatusChange
+    },
+    ref
+  ) => {
     const hostRef = useRef<HTMLDivElement>(null)
     const termRef = useRef<XTerm | null>(null)
     const fitAddonRef = useRef<FitAddon | null>(null)
@@ -34,11 +49,11 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
     const fitRafRef = useRef<number | null>(null)
     const syncSizeRef = useRef<((forceNotify?: boolean) => void) | null>(null)
     const onStatusChangeRef = useRef(onStatusChange)
-    const themeRef = useRef(resolvedTheme)
+    const themeRef = useRef({ resolvedTheme, themeStyle, themeColor })
     const activeVisibleRef = useRef(isActive && isVisible)
 
     onStatusChangeRef.current = onStatusChange
-    themeRef.current = resolvedTheme
+    themeRef.current = { resolvedTheme, themeStyle, themeColor }
     activeVisibleRef.current = isActive && isVisible
 
     useImperativeHandle(ref, () => ({
@@ -58,9 +73,9 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
 
     useEffect(() => {
       if (termRef.current) {
-        termRef.current.options.theme = getXTermTheme(resolvedTheme)
+        termRef.current.options.theme = getXTermTheme(resolvedTheme, themeStyle, themeColor)
       }
-    }, [resolvedTheme])
+    }, [resolvedTheme, themeStyle, themeColor])
 
     useEffect(() => {
       if (termRef.current) {
@@ -83,7 +98,11 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
         fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
         fontSize: 13,
         scrollback: 5000,
-        theme: getXTermTheme(themeRef.current)
+        theme: getXTermTheme(
+          themeRef.current.resolvedTheme,
+          themeRef.current.themeStyle,
+          themeRef.current.themeColor
+        )
       })
 
       const fitAddon = new FitAddon()

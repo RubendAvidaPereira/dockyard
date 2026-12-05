@@ -34,11 +34,11 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
   onOpenExternalTerminal,
   onCopyCliCommand
 }) => {
-  const { resolvedTheme } = useAppStore()
+  const { resolvedTheme, themeStyle, themeColor } = useAppStore()
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const sessionIdRef = useRef<string | null>(null)
-  const themeRef = useRef(resolvedTheme)
+  const themeRef = useRef({ resolvedTheme, themeStyle, themeColor })
   const prevInitialWorkdirRef = useRef(initialWorkdir)
   const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null)
   const fitRafRef = useRef<number | null>(null)
@@ -50,11 +50,11 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
   const userError = mode === 'container' ? validateContainerTerminalUser(user) : null
 
   useEffect(() => {
-    themeRef.current = resolvedTheme
+    themeRef.current = { resolvedTheme, themeStyle, themeColor }
     if (termRef.current) {
-      termRef.current.options.theme = getXTermTheme(resolvedTheme)
+      termRef.current.options.theme = getXTermTheme(resolvedTheme, themeStyle, themeColor)
     }
-  }, [resolvedTheme])
+  }, [resolvedTheme, themeStyle, themeColor])
 
   useEffect(() => {
     if (prevInitialWorkdirRef.current !== initialWorkdir) {
@@ -72,7 +72,11 @@ export const XTermSession: React.FC<XTermSessionProps> = ({
       cursorBlink: true,
       fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
       fontSize: 13,
-      theme: getXTermTheme(themeRef.current)
+      theme: getXTermTheme(
+        themeRef.current.resolvedTheme,
+        themeRef.current.themeStyle,
+        themeRef.current.themeColor
+      )
     })
 
     const fitAddon = new FitAddon()

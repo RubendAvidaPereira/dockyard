@@ -29,7 +29,8 @@ html.light {
   --text-secondary: rgb(var(--text-secondary-rgb));
   --accent: rgb(var(--accent-rgb));
   --on-accent: rgb(var(--on-accent-rgb));
-  --accent-soft: #dcebf8;
+  --accent-soft: rgb(var(--accent-rgb) / 0.13);
+  --accent-glow: rgb(var(--accent-rgb) / 0.28);
   --success: rgb(var(--success-rgb));
   --success-soft: #e1f3ea;
   --warning: rgb(var(--warning-rgb));
@@ -65,7 +66,8 @@ html.dark {
   --text-secondary: rgb(var(--text-secondary-rgb));
   --accent: rgb(var(--accent-rgb));
   --on-accent: rgb(var(--on-accent-rgb));
-  --accent-soft: rgba(126, 182, 232, 0.14);
+  --accent-soft: rgb(var(--accent-rgb) / 0.15);
+  --accent-glow: rgb(var(--accent-rgb) / 0.42);
   --success: rgb(var(--success-rgb));
   --success-soft: rgba(134, 207, 168, 0.14);
   --warning: rgb(var(--warning-rgb));
@@ -75,6 +77,174 @@ html.dark {
   --muted: rgb(var(--muted-rgb));
   --muted-soft: rgba(125, 143, 168, 0.14);
   --tooltip-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+/* Shared Theme Colors (apply to both Aesthetic and Retro themes) */
+html.light[data-theme-color='pastel-blue'] {
+  --accent-rgb: 63 127 190;
+  --on-accent-rgb: 255 255 255;
+}
+html.light[data-theme-color='ocean-cyan'] {
+  --accent-rgb: 14 138 158;
+  --on-accent-rgb: 255 255 255;
+}
+html.light[data-theme-color='synth-violet'] {
+  --accent-rgb: 115 72 201;
+  --on-accent-rgb: 255 255 255;
+}
+html.light[data-theme-color='arcade-rose'] {
+  --accent-rgb: 200 62 130;
+  --on-accent-rgb: 255 255 255;
+}
+html.light[data-theme-color='emerald-mint'] {
+  --accent-rgb: 22 138 94;
+  --on-accent-rgb: 255 255 255;
+}
+html.light[data-theme-color='sunset-amber'] {
+  --accent-rgb: 194 120 26;
+  --on-accent-rgb: 255 255 255;
+}
+
+html.dark[data-theme-color='pastel-blue'] {
+  --accent-rgb: 126 182 232;
+  --on-accent-rgb: 15 23 36;
+}
+html.dark[data-theme-color='ocean-cyan'] {
+  --accent-rgb: 92 225 230;
+  --on-accent-rgb: 12 24 33;
+}
+html.dark[data-theme-color='synth-violet'] {
+  --accent-rgb: 182 140 248;
+  --on-accent-rgb: 20 14 38;
+}
+html.dark[data-theme-color='arcade-rose'] {
+  --accent-rgb: 244 126 184;
+  --on-accent-rgb: 34 12 26;
+}
+html.dark[data-theme-color='emerald-mint'] {
+  --accent-rgb: 110 231 183;
+  --on-accent-rgb: 10 28 22;
+}
+html.dark[data-theme-color='sunset-amber'] {
+  --accent-rgb: 246 189 96;
+  --on-accent-rgb: 32 22 10;
+}
+
+/* Retro Theme (Arcade / Synthwave on Pastel-Blue base) */
+html.dark[data-theme-style='retro'] {
+  --bg-base-rgb: 13 19 32;
+  --bg-sidebar-rgb: 16 23 38;
+  --bg-surface-rgb: 20 29 46;
+  --bg-elevated-rgb: 28 40 62;
+  --border-rgb: 58 78 110;
+  --tooltip-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.45), 0 0 18px -4px var(--accent-glow), 0 12px 28px -6px rgba(0, 0, 0, 0.7);
+}
+
+html.light[data-theme-style='retro'] {
+  --bg-base-rgb: 236 242 250;
+  --bg-sidebar-rgb: 226 235 247;
+  --bg-surface-rgb: 246 249 254;
+  --bg-elevated-rgb: 219 230 245;
+  --border-rgb: 178 197 222;
+  --tooltip-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.35), 0 0 14px -4px var(--accent-glow), 0 8px 20px -6px rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme-style='retro'] .rounded,
+html[data-theme-style='retro'] .rounded-md,
+html[data-theme-style='retro'] .rounded-lg,
+html[data-theme-style='retro'] .rounded-xl,
+html[data-theme-style='retro'] .rounded-2xl,
+html[data-theme-style='retro'] .dockyard-badge {
+  border-radius: 2px;
+}
+
+html.dark[data-theme-style='retro'] .dockyard-main-canvas {
+  background-image:
+    radial-gradient(ellipse 75% 32% at 50% 0%, rgb(var(--accent-rgb) / 0.11), transparent 70%),
+    linear-gradient(to right, rgb(var(--accent-rgb) / 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.055) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
+}
+
+html.light[data-theme-style='retro'] .dockyard-main-canvas {
+  background-image:
+    radial-gradient(ellipse 75% 32% at 50% 0%, rgb(var(--accent-rgb) / 0.09), transparent 70%),
+    linear-gradient(to right, rgb(var(--accent-rgb) / 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(var(--accent-rgb) / 0.06) 1px, transparent 1px);
+  background-size: 100% 100%, 32px 32px, 32px 32px;
+}
+
+html[data-theme-style='retro'] header {
+  border-bottom-color: rgb(var(--accent-rgb) / 0.38);
+  box-shadow: 0 1px 12px -4px var(--accent-glow);
+}
+
+html[data-theme-style='retro'] footer {
+  border-top-color: rgb(var(--accent-rgb) / 0.38);
+  box-shadow: 0 -1px 12px -4px var(--accent-glow);
+}
+
+html[data-theme-style='retro'] aside {
+  border-right-color: rgb(var(--accent-rgb) / 0.3);
+}
+
+html.dark[data-theme-style='retro'] .bg-surface.border,
+html.dark[data-theme-style='retro'] .dockyard-modal-panel {
+  border-color: rgb(var(--accent-rgb) / 0.32);
+  box-shadow:
+    0 0 0 1px rgb(var(--accent-rgb) / 0.12),
+    0 0 18px -6px var(--accent-glow),
+    3px 3px 0 0 rgba(8, 12, 24, 0.55);
+}
+
+html.light[data-theme-style='retro'] .bg-surface.border,
+html.light[data-theme-style='retro'] .dockyard-modal-panel {
+  border-color: rgb(var(--accent-rgb) / 0.32);
+  box-shadow:
+    0 0 0 1px rgb(var(--accent-rgb) / 0.16),
+    0 0 14px -6px var(--accent-glow),
+    2px 2px 0 0 rgb(var(--accent-rgb) / 0.16);
+}
+
+html[data-theme-style='retro'] .dockyard-btn-primary {
+  border: 1px solid rgb(var(--accent-rgb));
+  box-shadow: 0 0 14px var(--accent-glow);
+}
+
+html[data-theme-style='retro'] .dockyard-btn-secondary:hover {
+  border-color: rgb(var(--accent-rgb) / 0.65);
+  box-shadow: 0 0 10px -2px var(--accent-glow);
+}
+
+html[data-theme-style='retro'] .dockyard-nav-item-active {
+  border: 1px solid rgb(var(--accent-rgb) / 0.45);
+  box-shadow:
+    inset 3px 0 0 rgb(var(--accent-rgb)),
+    0 0 12px -2px var(--accent-glow);
+}
+
+html[data-theme-style='retro'] input:focus,
+html[data-theme-style='retro'] select:focus,
+html[data-theme-style='retro'] textarea:focus {
+  border-color: rgb(var(--accent-rgb));
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.45), 0 0 10px var(--accent-glow);
+}
+
+html[data-theme-style='retro'] h1,
+html[data-theme-style='retro'] h2,
+html[data-theme-style='retro'] h3,
+html[data-theme-style='retro'] .dockyard-btn,
+html[data-theme-style='retro'] .dockyard-badge,
+html[data-theme-style='retro'] thead th,
+html[data-theme-style='retro'] header,
+html[data-theme-style='retro'] footer {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+html[data-theme-style='retro'] ::-webkit-scrollbar-thumb {
+  border-radius: 0;
+  background: rgb(var(--accent-rgb) / 0.4);
 }
 
 * {
@@ -129,4 +299,115 @@ body {
 
 .dockyard-tooltip-enter {
   animation: dockyard-tooltip-in 120ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes dockyard-pulse-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.7;
+  }
+  75%,
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+@keyframes dockyard-pulse-core {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.dockyard-pulse-ring {
+  background-color: rgb(var(--success-rgb) / 0.55);
+  animation: dockyard-pulse-ring 1.35s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.dockyard-pulse-core {
+  background-color: rgb(var(--success-rgb));
+  box-shadow: 0 0 8px rgb(var(--success-rgb) / 0.7);
+  animation: dockyard-pulse-core 1.35s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockyard-pulse-ring {
+    animation: none;
+    opacity: 0.3;
+  }
+  .dockyard-pulse-core {
+    animation: none;
+  }
+}
+
+@keyframes dockyard-footer-progress-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes dockyard-footer-progress-fade {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.dockyard-footer-progress-track {
+  background-color: rgb(var(--accent-rgb) / 0.2);
+}
+
+.dockyard-footer-progress-indeterminate {
+  width: 40%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(var(--accent-rgb)) 35%,
+    rgb(var(--success-rgb)) 70%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 12px rgb(var(--accent-rgb) / 0.8),
+    0 0 5px rgb(var(--success-rgb) / 0.65);
+  animation: dockyard-footer-progress-sweep 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dockyard-footer-progress-determinate {
+  background: linear-gradient(90deg, rgb(var(--accent-rgb)), rgb(var(--success-rgb)));
+  box-shadow:
+    0 0 12px rgb(var(--accent-rgb) / 0.8),
+    0 0 5px rgb(var(--success-rgb) / 0.65);
+  transition: width 180ms ease-out;
+}
+
+.dockyard-footer-progress-complete {
+  background-color: rgb(var(--success-rgb));
+  box-shadow: 0 0 10px rgb(var(--success-rgb) / 0.75);
+  animation: dockyard-footer-progress-fade 1.4s ease-out forwards;
+}
+
+.dockyard-footer-progress-failed {
+  background-color: rgb(var(--danger-rgb));
+  box-shadow: 0 0 10px rgb(var(--danger-rgb) / 0.75);
+  animation: dockyard-footer-progress-fade 1.4s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockyard-footer-progress-indeterminate {
+    width: 100%;
+    background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.75), rgb(var(--success-rgb) / 0.75));
+    animation: none;
+  }
 }

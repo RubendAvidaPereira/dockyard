@@ -6,14 +6,17 @@ import {
   Box,
   ExternalLink,
   FolderTree,
+  Gamepad2,
   HardDrive,
   Layers,
   LayoutDashboard,
   Network,
+  Palette,
   ScrollText,
   Search,
   Server,
   Settings,
+  Sparkles,
   Terminal
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
@@ -26,6 +29,8 @@ import {
   useVolumes
 } from '@/hooks/useDockerQueries'
 import { useEngineUpdater } from '@/hooks/useEngineUpdater'
+import { THEME_COLORS, THEME_STYLES } from '@/domain/themes'
+import { formatBytes } from '@/utils/format'
 
 interface PaletteAction {
   id: string
@@ -45,6 +50,8 @@ export const CommandPalette: React.FC = () => {
     openContainerFiles,
     openVolumeDetail,
     openHostTerminal,
+    setThemeStyle,
+    setThemeColor,
     addToast
   } = useAppStore()
   const queryClient = useQueryClient()
@@ -274,11 +281,161 @@ export const CommandPalette: React.FC = () => {
       }
     ])
 
+    const commandItems: PaletteAction[] = engineStatus?.connected
+      ? [
+          {
+            id: 'cmd-prune-images',
+            label: 'Prune Unused Images',
+            subtitle: 'Reclaim disk space from unused images',
+            icon: <Sparkles className="w-4 h-4 text-accent" />,
+            onSelect: () => {
+              void window.harbor
+                .pruneImages()
+                .then((res) => {
+                  void Promise.all([
+                    queryClient.invalidateQueries({ queryKey: queryKeys.images }),
+                    queryClient.invalidateQueries({ queryKey: queryKeys.diskUsage })
+                  ])
+                  addToast({
+                    title: 'Unused images pruned',
+                    description: `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+                    variant: 'success'
+                  })
+                })
+                .catch((err) =>
+                  addToast({
+                    title: 'Prune failed',
+                    description: err instanceof Error ? err.message : String(err),
+                    variant: 'danger'
+                  })
+                )
+            }
+          },
+          {
+            id: 'cmd-prune-containers',
+            label: 'Prune Stopped Containers',
+            subtitle: 'Remove exited and stopped containers',
+            icon: <Sparkles className="w-4 h-4 text-accent" />,
+            onSelect: () => {
+              void window.harbor
+                .pruneContainers()
+                .then((res) => {
+                  void Promise.all([
+                    queryClient.invalidateQueries({ queryKey: queryKeys.containers }),
+                    queryClient.invalidateQueries({ queryKey: queryKeys.diskUsage })
+                  ])
+                  addToast({
+                    title: 'Stopped containers pruned',
+                    description: `Removed ${res.deletedCount} container(s) · Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+                    variant: 'success'
+                  })
+                })
+                .catch((err) =>
+                  addToast({
+                    title: 'Prune failed',
+                    description: err instanceof Error ? err.message : String(err),
+                    variant: 'danger'
+                  })
+                )
+            }
+          },
+          {
+            id: 'cmd-prune-volumes',
+            label: 'Prune Unused Volumes',
+            subtitle: 'Remove unreferenced Docker volumes',
+            icon: <Sparkles className="w-4 h-4 text-accent" />,
+            onSelect: () => {
+              void window.harbor
+                .pruneVolumes()
+                .then((res) => {
+                  void Promise.all([
+                    queryClient.invalidateQueries({ queryKey: queryKeys.volumes }),
+                    queryClient.invalidateQueries({ queryKey: queryKeys.diskUsage })
+                  ])
+                  addToast({
+                    title: 'Unused volumes pruned',
+                    description: `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+                    variant: 'success'
+                  })
+                })
+                .catch((err) =>
+                  addToast({
+                    title: 'Prune failed',
+                    description: err instanceof Error ? err.message : String(err),
+                    variant: 'danger'
+                  })
+                )
+            }
+          },
+          {
+            id: 'cmd-prune-networks',
+            label: 'Prune Unused Networks',
+            subtitle: 'Remove unused Docker networks',
+            icon: <Sparkles className="w-4 h-4 text-accent" />,
+            onSelect: () => {
+              void window.harbor
+                .pruneNetworks()
+                .then((res) => {
+                  void queryClient.invalidateQueries({ queryKey: queryKeys.networks })
+                  addToast({
+                    title: 'Unused networks pruned',
+                    description: `Removed ${res.deletedCount} network(s)`,
+                    variant: 'success'
+                  })
+                })
+                .catch((err) =>
+                  addToast({
+                    title: 'Prune failed',
+                    description: err instanceof Error ? err.message : String(err),
+                    variant: 'danger'
+                  })
+                )
+            }
+          }
+        ]
+      : []
+
+    const themeItems: PaletteAction[] = [
+      ...THEME_STYLES.map((styleOpt) => ({
+        id: `theme-style-${styleOpt.id}`,
+        label: `Theme Style: ${styleOpt.label}`,
+        subtitle: styleOpt.badge,
+        icon:
+          styleOpt.id === 'retro' ? (
+            <Gamepad2 className="w-4 h-4 text-accent" />
+          ) : (
+            <Sparkles className="w-4 h-4 text-accent" />
+          ),
+        onSelect: () => {
+          setThemeStyle(styleOpt.id)
+          void window.harbor
+            .updateSettings({ themeStyle: styleOpt.id })
+            .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.settings }))
+            .catch(() => {})
+        }
+      })),
+      ...THEME_COLORS.map((preset) => ({
+        id: `theme-color-${preset.id}`,
+        label: `Theme Color: ${preset.label}`,
+        subtitle: preset.isBase ? 'Pastel-Blue Base (Default)' : 'Applied to Aesthetic & Retro',
+        icon: <Palette className="w-4 h-4 text-accent" />,
+        onSelect: () => {
+          setThemeColor(preset.id)
+          void window.harbor
+            .updateSettings({ themeColor: preset.id })
+            .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.settings }))
+            .catch(() => {})
+        }
+      }))
+    ]
+
     const all = [
       ...containerItems,
       ...volumeItems,
       ...sshEngineItems,
       ...hostShellItems,
+      ...commandItems,
+      ...themeItems,
       ...navItems
     ]
     const q = query.trim().toLowerCase()
@@ -302,6 +459,8 @@ export const CommandPalette: React.FC = () => {
     openContainerFiles,
     openVolumeDetail,
     openHostTerminal,
+    setThemeStyle,
+    setThemeColor,
     addToast,
     engineStatus?.connected,
     engineStatus?.targetLabel,

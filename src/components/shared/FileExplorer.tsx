@@ -33,7 +33,7 @@ import type {
 import { useAppStore } from '@/app/store/appStore'
 import { useSettings } from '@/hooks/useDockerQueries'
 import { formatBytes } from '@/utils/format'
-import { Badge, Button, Modal } from '@/components/ui'
+import { Badge, Button, Modal, PulsingDot } from '@/components/ui'
 
 export interface FileExplorerProps {
   rootLabel: string
@@ -363,7 +363,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             />
           </div>
           <Button size="sm" variant="ghost" onClick={() => void loadDirectory(currentPath)} title="Refresh">
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {loading ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
           </Button>
           <Button size="sm" variant="secondary" onClick={() => setMkdirOpen(true)}>
             <FolderPlus className="w-3.5 h-3.5" />

@@ -126,9 +126,9 @@ export const Sidebar: React.FC = () => {
               onClick={() => setActiveNav(item.id)}
               title={sidebarCollapsed ? item.label : undefined}
               data-tooltip-placement="right"
-              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-sm transition-colors ${
+              className={`dockyard-nav-item w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-sm transition-colors ${
                 active
-                  ? 'bg-accent-soft text-accent font-medium'
+                  ? 'dockyard-nav-item-active bg-accent-soft text-accent font-medium'
                   : 'text-secondary hover:text-primary hover:bg-elevated/70'
               }`}
             >
@@ -157,9 +157,9 @@ export const Sidebar: React.FC = () => {
           onClick={() => setActiveNav('settings')}
           title={sidebarCollapsed ? 'Settings' : undefined}
           data-tooltip-placement="right"
-          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-colors ${
+          className={`dockyard-nav-item w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm transition-colors ${
             activeNav === 'settings'
-              ? 'bg-accent-soft text-accent font-medium'
+              ? 'dockyard-nav-item-active bg-accent-soft text-accent font-medium'
               : 'text-secondary hover:text-primary hover:bg-elevated/70'
           }`}
         >

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowUpCircle, RefreshCw, ShieldCheck } from 'lucide-react'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 import {
   formatPackageFlavorLabel,
   formatPackageManagerLabel
@@ -202,9 +202,11 @@ export const EngineUpdateSection: React.FC = () => {
             disabled={!connected || status === 'checking' || isBusy}
             onClick={() => void checkForEngineUpdates({ silent: false, refreshRepo: true })}
           >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${status === 'checking' ? 'animate-spin' : ''}`}
-            />
+            {status === 'checking' ? (
+              <PulsingDot size="sm" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
             {status === 'checking' ? 'Checking...' : 'Check for Engine Updates'}
           </Button>
         </div>

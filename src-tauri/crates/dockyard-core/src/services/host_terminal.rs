@@ -4,9 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
 use crate::config::settings::load_settings;
-use crate::infrastructure::ssh::{build_ssh_interactive_args, find_ssh_binary, parse_ssh_url};
+use crate::config::ssh_secrets;
+use crate::infrastructure::ssh::{
+    build_ssh_interactive_args, find_ssh_binary, parse_ssh_url, ssh_askpass_env_vars,
+};
 use dockyard_domain::{
     HostShellKind, HostShellProfile, HostTerminalStartOptions, HostTerminalStartResult,
+    SshAuthMethod,
 };
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use uuid::Uuid;
@@ -202,6 +206,35 @@ pub fn build_host_shell_program_and_args(
     }
 }
 
+/// Resolves askpass environment variables for password-authenticated SSH host terminal profiles
+/// using the provided password lookup function.
+pub fn resolve_host_shell_ssh_env_with<F>(
+    profile: &HostShellProfile,
+    lookup_password: F,
+) -> Vec<(&'static str, String)>
+where
+    F: FnOnce(&str) -> Option<String>,
+{
+    if profile.kind != HostShellKind::Ssh
+        || profile.ssh_auth_method != Some(SshAuthMethod::Password)
+    {
+        return Vec::new();
+    }
+    let Some(target_id) = profile.ssh_target_id.as_deref() else {
+        return Vec::new();
+    };
+    let Some(password) = lookup_password(target_id) else {
+        return Vec::new();
+    };
+    ssh_askpass_env_vars(&password).unwrap_or_default()
+}
+
+/// Resolves askpass environment variables for password-authenticated SSH host terminal profiles
+/// when a password is stored in `ssh_secrets`.
+pub fn resolve_host_shell_ssh_env(profile: &HostShellProfile) -> Vec<(&'static str, String)> {
+    resolve_host_shell_ssh_env_with(profile, ssh_secrets::get_password)
+}
+
 pub fn build_host_shell_command(profile: &HostShellProfile, cwd: Option<&str>) -> CommandBuilder {
     let (program, args, native_cwd) = build_host_shell_program_and_args(profile, cwd);
     let mut cmd = CommandBuilder::new(program);
@@ -210,6 +243,9 @@ pub fn build_host_shell_command(profile: &HostShellProfile, cwd: Option<&str>) -
     }
     if let Some(dir) = native_cwd {
         cmd.cwd(dir);
+    }
+    for (key, val) in resolve_host_shell_ssh_env(profile) {
+        cmd.env(key, val);
     }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
@@ -806,6 +842,47 @@ PRETTY_NAME="Ubuntu 24.04.1 LTS"
         assert!(args.contains(&"-t".to_string()));
         assert_eq!(args[args.len() - 2], "deploy@vps.example.com");
         assert!(args[args.len() - 1].contains("cd /srv/app"));
+    }
+
+    #[test]
+    fn resolves_askpass_env_for_password_ssh_host_terminal() {
+        let target_id = "test-ssh-host-terminal-pw";
+
+        let password_profile = HostShellProfile {
+            id: format!("ssh:{target_id}"),
+            label: "SSH · Password VPS".to_string(),
+            kind: HostShellKind::Ssh,
+            shell: find_ssh_binary(),
+            subtitle: Some("deploy@vps.example.com".to_string()),
+            wsl_distro: None,
+            wsl_state: None,
+            ssh_target_id: Some(target_id.to_string()),
+            ssh_url: Some("ssh://deploy@vps.example.com".to_string()),
+            ssh_auth_method: Some(SshAuthMethod::Password),
+            ssh_identity_file: None,
+            is_default: false,
+        };
+
+        // Without a stored password, no askpass env vars are emitted (falls back to interactive prompt).
+        assert!(resolve_host_shell_ssh_env_with(&password_profile, |_| None).is_empty());
+
+        let env_vars =
+            resolve_host_shell_ssh_env_with(&password_profile, |id| {
+                assert_eq!(id, target_id);
+                Some("s3cr3t-pw".to_string())
+            });
+        assert!(env_vars.iter().any(|(k, v)| *k == "SSH_ASKPASS_REQUIRE" && v == "force"));
+        assert!(env_vars.iter().any(|(k, v)| *k == "DOCKYARD_SSH_ASKPASS" && v == "1"));
+        assert!(env_vars.iter().any(|(k, v)| *k == "DOCKYARD_SSH_PASSWORD" && v == "s3cr3t-pw"));
+        assert!(env_vars.iter().any(|(k, _)| *k == "SSH_ASKPASS"));
+
+        // Key-authenticated profiles never receive askpass password env vars.
+        let mut key_profile = password_profile;
+        key_profile.ssh_auth_method = Some(SshAuthMethod::Key);
+        assert!(
+            resolve_host_shell_ssh_env_with(&key_profile, |_| Some("s3cr3t-pw".to_string()))
+                .is_empty()
+        );
     }
 
     #[tokio::test]

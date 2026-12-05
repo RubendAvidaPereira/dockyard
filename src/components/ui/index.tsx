@@ -29,7 +29,10 @@ export const Button: React.FC<ButtonProps> = ({
   }
 
   return (
-    <button className={`${base} ${variants[variant]} ${sizes[size]} ${className}`} {...props}>
+    <button
+      className={`dockyard-btn dockyard-btn-${variant} ${base} ${variants[variant]} ${sizes[size]} ${className}`}
+      {...props}
+    >
       {children}
     </button>
   )
@@ -56,7 +59,7 @@ export const Badge: React.FC<BadgeProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-full border ${styles[variant]} ${className}`}
+      className={`dockyard-badge inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-full border ${styles[variant]} ${className}`}
     >
       {children}
     </span>
@@ -86,7 +89,7 @@ export const Modal: React.FC<ModalProps> = ({
       onClick={onClose}
     >
       <div
-        className={`w-full ${maxWidth} rounded-xl bg-surface border border-border shadow-2xl overflow-hidden`}
+        className={`dockyard-modal-panel w-full ${maxWidth} rounded-xl bg-surface border border-border shadow-2xl overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-sidebar/60">
@@ -120,3 +123,43 @@ export const EmptyState: React.FC<EmptyStateProps> = ({ icon, title, description
     {action}
   </div>
 )
+
+export interface PulsingDotProps {
+  size?: 'xs' | 'sm' | 'md' | 'lg'
+  className?: string
+  label?: string
+}
+
+export const PulsingDot: React.FC<PulsingDotProps> = ({
+  size = 'sm',
+  className = '',
+  label
+}) => {
+  const outerSizes: Record<NonNullable<PulsingDotProps['size']>, string> = {
+    xs: 'w-3 h-3',
+    sm: 'w-3.5 h-3.5',
+    md: 'w-4 h-4',
+    lg: 'w-6 h-6'
+  }
+
+  const dotSizes: Record<NonNullable<PulsingDotProps['size']>, string> = {
+    xs: 'w-2 h-2',
+    sm: 'w-2.5 h-2.5',
+    md: 'w-3 h-3',
+    lg: 'w-3.5 h-3.5'
+  }
+
+  return (
+    <span
+      role={label ? 'status' : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : true}
+      className={`inline-flex items-center justify-center shrink-0 ${outerSizes[size]} ${className}`}
+    >
+      <span className={`relative inline-flex items-center justify-center ${dotSizes[size]}`}>
+        <span className="absolute inset-0 rounded-full dockyard-pulse-ring" />
+        <span className="relative w-full h-full rounded-full dockyard-pulse-core" />
+      </span>
+    </span>
+  )
+}

@@ -17,7 +17,7 @@ import {
   X
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
-import { Badge, Button, EmptyState } from '@/components/ui'
+import { Badge, Button, EmptyState, PulsingDot } from '@/components/ui'
 import { useEngineStatus, useHostShellProfiles } from '@/hooks/useDockerQueries'
 import type { HostShellKind, HostShellProfile } from '@/domain/types'
 import { HostTerminalPane, type HostTerminalPaneHandle } from './HostTerminalPane'
@@ -65,6 +65,8 @@ export interface HostTerminalPageProps {
 export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible }) => {
   const {
     resolvedTheme,
+    themeStyle,
+    themeColor,
     pendingHostTerminalProfileId,
     pendingHostTerminalCommand,
     clearPendingHostTerminalProfile,
@@ -288,7 +290,7 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
           className="p-1 rounded hover:bg-elevated text-secondary hover:text-primary transition-colors"
           title="Refresh shells & WSL distributions"
         >
-          <RefreshCw className={`w-3 h-3 ${profilesFetching ? 'animate-spin' : ''}`} />
+          {profilesFetching ? <PulsingDot size="xs" /> : <RefreshCw className="w-3 h-3" />}
         </button>
       </div>
 
@@ -668,6 +670,8 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
                   isActive={active}
                   isVisible={isVisible}
                   resolvedTheme={resolvedTheme}
+                  themeStyle={themeStyle}
+                  themeColor={themeColor}
                   reconnectKey={tab.reconnectKey}
                   onStatusChange={(status, exitCode, error) =>
                     updateTabStatus(tab.id, status, exitCode, error)

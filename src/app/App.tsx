@@ -42,8 +42,12 @@ const HarborShell: React.FC = () => {
     selectedContainerId,
     selectedVolumeName,
     theme,
+    themeStyle,
+    themeColor,
     setTheme,
-    setResolvedTheme
+    setResolvedTheme,
+    setThemeStyle,
+    setThemeColor
   } = useAppStore()
   const { data: settings } = useSettings()
   const { data: engineStatus, refetch: refetchEngine } = useEngineStatus()
@@ -100,10 +104,19 @@ const HarborShell: React.FC = () => {
   }, [])
 
   useEffect(() => {
-    if (settings?.theme) {
+    if (!settings) return
+    if (settings.theme) {
       setTheme(settings.theme)
     }
-  }, [settings?.theme, setTheme])
+    setThemeStyle(settings.themeStyle ?? 'aesthetic')
+    setThemeColor(settings.themeColor ?? 'pastel-blue')
+  }, [settings, setTheme, setThemeStyle, setThemeColor])
+
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.themeStyle = themeStyle
+    root.dataset.themeColor = themeColor
+  }, [themeStyle, themeColor])
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -182,7 +195,7 @@ const HarborShell: React.FC = () => {
               <HostTerminalPage isVisible={activeNav === 'terminal'} />
             </div>
           )}
-          <main className={activeNav === 'terminal' ? 'hidden' : 'h-full overflow-y-auto'}>
+          <main className={activeNav === 'terminal' ? 'hidden' : 'h-full overflow-y-auto dockyard-main-canvas'}>
             {renderContent()}
           </main>
         </div>

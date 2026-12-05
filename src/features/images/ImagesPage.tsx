@@ -4,7 +4,7 @@ import type { PullProgressEvent, RunContainerRequest } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useEngineStatus, useImages } from '@/hooks/useDockerQueries'
 import { formatBytes, formatRelativeTime } from '@/utils/format'
-import { Badge, Button, EmptyState, Modal } from '@/components/ui'
+import { Badge, Button, EmptyState, Modal, PulsingDot } from '@/components/ui'
 import { BulkActionBar, SelectCheckbox, useMultiSelect } from '@/components/ui/MultiSelect'
 
 export const Images: React.FC = () => {
@@ -358,6 +358,7 @@ export const Images: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={pulling || !pullRef.trim()}>
+              {pulling && <PulsingDot size="sm" />}
               {pulling ? 'Pulling...' : 'Pull'}
             </Button>
           </div>
@@ -528,6 +529,7 @@ export const Images: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={runningBusy}>
+              {runningBusy && <PulsingDot size="sm" />}
               {runningBusy ? 'Starting...' : 'Run Container'}
             </Button>
           </div>

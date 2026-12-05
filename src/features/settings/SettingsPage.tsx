@@ -3,20 +3,31 @@ import { getVersion } from '@tauri-apps/api/app'
 import {
   ArrowUpCircle,
   Bot,
+  Check,
   Copy,
   Eye,
   EyeOff,
+  Gamepad2,
   KeyRound,
   Monitor,
+  Palette,
   Power,
   RefreshCw,
   Save,
   Server,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   TerminalSquare
 } from 'lucide-react'
-import type { ConnectionMode, SshAuthMethod, ThemeMode } from '@/domain/types'
+import type {
+  ConnectionMode,
+  SshAuthMethod,
+  ThemeColor,
+  ThemeMode,
+  ThemeStyle
+} from '@/domain/types'
+import { THEME_COLORS, THEME_STYLES } from '@/domain/themes'
 import { validateSshTargetUrl } from '@/domain/sshTarget'
 import { useAppStore } from '@/app/store/appStore'
 import { useAppUpdater } from '@/hooks/useAppUpdater'
@@ -27,14 +38,22 @@ import {
   useSettings,
   useWslDistros
 } from '@/hooks/useDockerQueries'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 import { DaemonConfigSection } from '@/features/settings/components/DaemonConfigSection'
 import { EngineUpdateSection } from '@/features/settings/components/EngineUpdateSection'
 import { SshTargetsSection } from '@/features/settings/components/SshTargetsSection'
 import { buildMcpConfigSnippet, buildMcpEndpointUrl } from '@/utils/mcpConfig'
 
 export const Settings: React.FC = () => {
-  const { setTheme, addToast, settingsSectionTarget, clearSettingsSectionTarget } = useAppStore()
+  const {
+    resolvedTheme,
+    setTheme,
+    setThemeStyle,
+    setThemeColor,
+    addToast,
+    settingsSectionTarget,
+    clearSettingsSectionTarget
+  } = useAppStore()
   const { data: platform } = usePlatformInfo()
   const isLinux = platform?.os === 'linux'
   const supportsWsl = platform?.supportsWsl ?? !isLinux
@@ -57,6 +76,8 @@ export const Settings: React.FC = () => {
   const [sshIdentityFile, setSshIdentityFile] = useState<string>('')
   const [sshRemoteSocket, setSshRemoteSocket] = useState<string>('')
   const [themeChoice, setThemeChoice] = useState<ThemeMode>('dark')
+  const [themeStyleChoice, setThemeStyleChoice] = useState<ThemeStyle>('aesthetic')
+  const [themeColorChoice, setThemeColorChoice] = useState<ThemeColor>('pastel-blue')
   const [logBufferLimit, setLogBufferLimit] = useState<number>(2000)
   const [mcpEnabled, setMcpEnabled] = useState<boolean>(true)
   const [mcpPort, setMcpPort] = useState<number>(47832)
@@ -106,6 +127,8 @@ export const Settings: React.FC = () => {
       setSshIdentityFile(settings.connection.sshIdentityFile ?? '')
       setSshRemoteSocket(settings.connection.sshRemoteSocket ?? '')
       setThemeChoice(settings.theme)
+      setThemeStyleChoice(settings.themeStyle ?? 'aesthetic')
+      setThemeColorChoice(settings.themeColor ?? 'pastel-blue')
       setLogBufferLimit(settings.logBufferLimit)
       setMcpEnabled(settings.mcp?.enabled ?? true)
       setMcpPort(settings.mcp?.port ?? 47832)
@@ -194,6 +217,8 @@ export const Settings: React.FC = () => {
 
       await window.harbor.updateSettings({
         theme: themeChoice,
+        themeStyle: themeStyleChoice,
+        themeColor: themeColorChoice,
         logBufferLimit,
         launchAtStartup,
         startMinimized,
@@ -212,6 +237,8 @@ export const Settings: React.FC = () => {
         }
       })
       setTheme(themeChoice)
+      setThemeStyle(themeStyleChoice)
+      setThemeColor(themeColorChoice)
 
       const savedSshTargets = settings?.sshTargets ?? []
       const selectedSavedSsh =
@@ -361,7 +388,7 @@ export const Settings: React.FC = () => {
                 Select WSL2 Distribution
               </span>
               <Button size="sm" variant="ghost" onClick={() => refetchDistros()}>
-                <RefreshCw className={`w-3 h-3 ${scanningWsl ? 'animate-spin' : ''}`} />
+                {scanningWsl ? <PulsingDot size="xs" /> : <RefreshCw className="w-3 h-3" />}
                 Scan
               </Button>
             </div>
@@ -672,13 +699,70 @@ export const Settings: React.FC = () => {
       </div>
 
       {/* Appearance & Logs */}
-      <div className="rounded-xl bg-surface border border-border p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-primary">Appearance & Preferences</h2>
+      <div className="rounded-xl bg-surface border border-border p-5 space-y-5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-primary">Appearance & Preferences</h2>
+            <p className="text-xs text-secondary">
+              Choose between Aesthetic and Arcade Retro themes — shared theme colors apply to both.
+            </p>
+          </div>
+          <Badge variant="accent">
+            {themeStyleChoice === 'retro' ? 'Retro' : 'Aesthetic'} ·{' '}
+            {THEME_COLORS.find((c) => c.id === themeColorChoice)?.label ?? 'Pastel Blue'}
+          </Badge>
+        </div>
 
+        {/* Theme Style */}
         <div>
-          <label className="block text-xs text-secondary mb-2">
-            Pastel-Blue Color Theme
-          </label>
+          <label className="block text-xs text-secondary mb-2">Theme Style</label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            {THEME_STYLES.map((styleOpt) => {
+              const active = themeStyleChoice === styleOpt.id
+              const isRetro = styleOpt.id === 'retro'
+              return (
+                <button
+                  key={styleOpt.id}
+                  type="button"
+                  onClick={() => {
+                    setThemeStyleChoice(styleOpt.id)
+                    setThemeStyle(styleOpt.id)
+                    void window.harbor
+                      .updateSettings({ themeStyle: styleOpt.id })
+                      .then(() => refetchSettings())
+                      .catch(() => {})
+                  }}
+                  className={`text-left p-3.5 border transition-colors ${
+                    isRetro ? 'rounded-sm' : 'rounded-xl'
+                  } ${
+                    active
+                      ? 'bg-accent-soft border-accent/60 text-primary'
+                      : 'bg-base/50 border-border text-secondary hover:text-primary'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-primary">
+                      {isRetro ? (
+                        <Gamepad2 className="w-3.5 h-3.5 text-accent" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 text-accent" />
+                      )}
+                      {styleOpt.label}
+                    </span>
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-border text-accent">
+                      {styleOpt.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-secondary leading-relaxed">{styleOpt.description}</p>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {/* Color Mode */}
+        <div>
+          <label className="block text-xs text-secondary mb-2">Color Mode</label>
           <div className="grid grid-cols-3 gap-2.5 text-xs">
             {[
               { id: 'dark', label: 'Dark (Slate Mist)' },
@@ -689,8 +773,13 @@ export const Settings: React.FC = () => {
                 key={t.id}
                 type="button"
                 onClick={() => {
-                  setThemeChoice(t.id as ThemeMode)
-                  setTheme(t.id as ThemeMode)
+                  const next = t.id as ThemeMode
+                  setThemeChoice(next)
+                  setTheme(next)
+                  void window.harbor
+                    .updateSettings({ theme: next })
+                    .then(() => refetchSettings())
+                    .catch(() => {})
                 }}
                 className={`p-2.5 rounded-lg border font-medium transition-colors flex items-center justify-center gap-1.5 ${
                   themeChoice === t.id
@@ -702,6 +791,58 @@ export const Settings: React.FC = () => {
                 {t.label}
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Shared Theme Color Presets */}
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <label className="text-xs text-secondary flex items-center gap-1.5">
+              <Palette className="w-3.5 h-3.5 text-accent" />
+              Theme Colors (Applied to Both Aesthetic &amp; Retro)
+            </label>
+            <span className="text-[11px] text-muted">Pastel-Blue base surfaces preserved</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+            {THEME_COLORS.map((preset) => {
+              const active = themeColorChoice === preset.id
+              const swatchHex = resolvedTheme === 'light' ? preset.lightHex : preset.darkHex
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setThemeColorChoice(preset.id)
+                    setThemeColor(preset.id)
+                    void window.harbor
+                      .updateSettings({ themeColor: preset.id })
+                      .then(() => refetchSettings())
+                      .catch(() => {})
+                  }}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border transition-colors ${
+                    active
+                      ? 'bg-accent-soft border-accent/60 text-primary font-medium'
+                      : 'bg-base/50 border-border text-secondary hover:text-primary hover:bg-elevated/40'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/20"
+                      style={{
+                        backgroundColor: swatchHex,
+                        boxShadow: active ? `0 0 8px ${swatchHex}` : undefined
+                      }}
+                    />
+                    <span className="truncate">{preset.label}</span>
+                  </span>
+                  {active ? (
+                    <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                  ) : preset.isBase ? (
+                    <span className="text-[10px] font-mono text-muted shrink-0">Base</span>
+                  ) : null}
+                </button>
+              )
+            })}
           </div>
         </div>
 
@@ -1007,7 +1148,11 @@ export const Settings: React.FC = () => {
               disabled={updateStatus === 'checking'}
               onClick={() => void checkForUpdates({ silent: false })}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
+              {updateStatus === 'checking' ? (
+                <PulsingDot size="sm" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
               {updateStatus === 'checking' ? 'Checking...' : 'Check for Updates'}
             </Button>
           </div>
@@ -1016,7 +1161,7 @@ export const Settings: React.FC = () => {
 
       <div className="flex justify-end">
         <Button variant="primary" onClick={handleSaveAndConnect} disabled={saving}>
-          <Save className="w-4 h-4" />
+          {saving ? <PulsingDot size="md" /> : <Save className="w-4 h-4" />}
           {saving ? 'Applying...' : 'Save & Apply'}
         </Button>
       </div>
