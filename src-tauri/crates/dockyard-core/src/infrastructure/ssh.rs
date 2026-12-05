@@ -405,6 +405,23 @@ fn append_auth_mode_flags(args: &mut Vec<String>, spec: &SshTargetSpec) {
     }
 }
 
+/// Returns the environment variable pairs needed for OpenSSH to invoke Dockyard's
+/// self-askpass helper for password authentication.
+pub fn ssh_askpass_env_vars(password: &str) -> Result<Vec<(&'static str, String)>, String> {
+    if password.is_empty() {
+        return Err("SSH password is required for password authentication.".to_string());
+    }
+    let askpass_exe = askpass_executable()
+        .ok_or_else(|| "Dockyard SSH askpass helper executable is unavailable.".to_string())?;
+    Ok(vec![
+        ("SSH_ASKPASS", askpass_exe.to_string_lossy().into_owned()),
+        ("SSH_ASKPASS_REQUIRE", "force".to_string()),
+        ("DISPLAY", "dockyard:0".to_string()),
+        ("DOCKYARD_SSH_ASKPASS", "1".to_string()),
+        ("DOCKYARD_SSH_PASSWORD", password.to_string()),
+    ])
+}
+
 fn apply_ssh_auth_env(cmd: &mut Command, spec: &SshTargetSpec) -> Result<(), String> {
     if spec.auth_method != SshAuthMethod::Password {
         return Ok(());
@@ -414,13 +431,9 @@ fn apply_ssh_auth_env(cmd: &mut Command, spec: &SshTargetSpec) -> Result<(), Str
         .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "SSH password is required for password authentication.".to_string())?;
-    let askpass_exe = askpass_executable()
-        .ok_or_else(|| "Dockyard SSH askpass helper executable is unavailable.".to_string())?;
-    cmd.env("SSH_ASKPASS", askpass_exe)
-        .env("SSH_ASKPASS_REQUIRE", "force")
-        .env("DISPLAY", "dockyard:0")
-        .env("DOCKYARD_SSH_ASKPASS", "1")
-        .env("DOCKYARD_SSH_PASSWORD", pwd);
+    for (key, val) in ssh_askpass_env_vars(pwd)? {
+        cmd.env(key, val);
+    }
     Ok(())
 }
 

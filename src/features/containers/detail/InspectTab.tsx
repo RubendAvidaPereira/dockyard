@@ -56,12 +56,10 @@ export const InspectTab: React.FC<InspectTabProps> = ({ containerId, isRunning }
     enabled: isRunning
   })
 
-  if (isLoading) {
-    return <div className="p-6 text-xs text-secondary">Loading container inspection...</div>
-  }
-
-  const config = (data?.Config as { Env?: string[] } | undefined) ?? {}
-  const envVars = config.Env ?? []
+  const envVars = useMemo(() => {
+    const config = (data?.Config as { Env?: string[] } | undefined) ?? {}
+    return config.Env ?? []
+  }, [data])
 
   const parsedEnv = useMemo(
     () => envVars.map((env) => redactEnvEntry(env, MASK_BULLETS)),
@@ -76,6 +74,10 @@ export const InspectTab: React.FC<InspectTabProps> = ({ containerId, isRunning }
     () => redactJsonValue(data ?? {}, REDACTED_VALUE),
     [data]
   )
+
+  if (isLoading) {
+    return <div className="p-6 text-xs text-secondary">Loading container inspection...</div>
+  }
   const shouldMaskJson = maskSecrets && !revealAllSecrets && redactedJsonOutcome.count > 0
   const jsonText = JSON.stringify(
     shouldMaskJson ? redactedJsonOutcome.value : (data ?? {}),
