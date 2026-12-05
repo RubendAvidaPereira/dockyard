@@ -12,6 +12,17 @@ import type {
 export type EngineUpdateCheckStatus = 'idle' | 'checking' | 'available' | 'up-to-date' | 'error'
 
 const MAX_ENGINE_UPDATE_OUTPUT_CHARS = 64 * 1024
+export const COMMAND_RESULT_HOLD_MS = 1400
+
+let commandResultTimer: ReturnType<typeof setTimeout> | null = null
+
+export interface CommandActivity {
+  id: string
+  label: string
+  startedAt: number
+  progress?: number
+  status: 'running' | 'completed' | 'failed'
+}
 
 export type UpdateStatus =
   | 'idle'
@@ -85,6 +96,8 @@ interface AppState {
   engineUpdateError: string | null
   engineUpdateModalOpen: boolean
   lastEngineUpdateCheckedAt: number | null
+  activeCommands: CommandActivity[]
+  lastCommandResult: CommandActivity | null
 
   setActiveNav: (nav: NavSection) => void
   openSettingsSection: (sectionId: string) => void
@@ -131,6 +144,10 @@ interface AppState {
   appendEngineUpdateOutput: (chunk: string) => void
   resetEngineUpdateForTarget: () => void
   setEngineUpdateModalOpen: (open: boolean) => void
+  startCommand: (label: string, id?: string) => string
+  updateCommandProgress: (id: string, patch: { progress?: number; label?: string }) => void
+  finishCommand: (id: string, opts?: { ok?: boolean; label?: string }) => void
+  resetCommandActivity: () => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -167,6 +184,8 @@ export const useAppStore = create<AppState>((set) => ({
   engineUpdateError: null,
   engineUpdateModalOpen: false,
   lastEngineUpdateCheckedAt: null,
+  activeCommands: [],
+  lastCommandResult: null,
 
   setActiveNav: (activeNav) =>
     set({
@@ -288,5 +307,80 @@ export const useAppStore = create<AppState>((set) => ({
       engineUpdateError: null,
       lastEngineUpdateCheckedAt: null
     }),
-  setEngineUpdateModalOpen: (engineUpdateModalOpen) => set({ engineUpdateModalOpen })
+  setEngineUpdateModalOpen: (engineUpdateModalOpen) => set({ engineUpdateModalOpen }),
+  startCommand: (label, id) => {
+    if (commandResultTimer) {
+      clearTimeout(commandResultTimer)
+      commandResultTimer = null
+    }
+    const cmdId = id ?? `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    const entry: CommandActivity = {
+      id: cmdId,
+      label,
+      startedAt: Date.now(),
+      status: 'running'
+    }
+    set((s) => ({
+      activeCommands: [...s.activeCommands.filter((c) => c.id !== cmdId), entry],
+      lastCommandResult: null
+    }))
+    return cmdId
+  },
+  updateCommandProgress: (id, patch) =>
+    set((s) => ({
+      activeCommands: s.activeCommands.map((c) => {
+        if (c.id !== id) return c
+        return {
+          ...c,
+          label: patch.label ?? c.label,
+          progress:
+            patch.progress !== undefined
+              ? Math.min(100, Math.max(0, patch.progress))
+              : c.progress
+        }
+      })
+    })),
+  finishCommand: (id, opts) => {
+    let resolvedEntry: CommandActivity | null = null
+    let remainingCount = 0
+
+    set((s) => {
+      const target = s.activeCommands.find((c) => c.id === id)
+      const nextActive = s.activeCommands.filter((c) => c.id !== id)
+      remainingCount = nextActive.length
+
+      if (!target) {
+        return { activeCommands: nextActive }
+      }
+
+      resolvedEntry = {
+        ...target,
+        label: opts?.label ?? target.label,
+        progress: 100,
+        status: opts?.ok === false ? 'failed' : 'completed'
+      }
+
+      return {
+        activeCommands: nextActive,
+        lastCommandResult: nextActive.length === 0 ? resolvedEntry : null
+      }
+    })
+
+    if (resolvedEntry && remainingCount === 0) {
+      if (commandResultTimer) {
+        clearTimeout(commandResultTimer)
+      }
+      commandResultTimer = setTimeout(() => {
+        commandResultTimer = null
+        set((s) => (s.activeCommands.length === 0 ? { lastCommandResult: null } : {}))
+      }, COMMAND_RESULT_HOLD_MS)
+    }
+  },
+  resetCommandActivity: () => {
+    if (commandResultTimer) {
+      clearTimeout(commandResultTimer)
+      commandResultTimer = null
+    }
+    set({ activeCommands: [], lastCommandResult: null })
+  }
 }))

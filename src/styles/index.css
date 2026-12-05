@@ -175,3 +175,69 @@ body {
     animation: none;
   }
 }
+
+@keyframes dockyard-footer-progress-sweep {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes dockyard-footer-progress-fade {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.dockyard-footer-progress-track {
+  background-color: rgb(var(--accent-rgb) / 0.2);
+}
+
+.dockyard-footer-progress-indeterminate {
+  width: 40%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(var(--accent-rgb)) 35%,
+    rgb(var(--success-rgb)) 70%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 12px rgb(var(--accent-rgb) / 0.8),
+    0 0 5px rgb(var(--success-rgb) / 0.65);
+  animation: dockyard-footer-progress-sweep 1.3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dockyard-footer-progress-determinate {
+  background: linear-gradient(90deg, rgb(var(--accent-rgb)), rgb(var(--success-rgb)));
+  box-shadow:
+    0 0 12px rgb(var(--accent-rgb) / 0.8),
+    0 0 5px rgb(var(--success-rgb) / 0.65);
+  transition: width 180ms ease-out;
+}
+
+.dockyard-footer-progress-complete {
+  background-color: rgb(var(--success-rgb));
+  box-shadow: 0 0 10px rgb(var(--success-rgb) / 0.75);
+  animation: dockyard-footer-progress-fade 1.4s ease-out forwards;
+}
+
+.dockyard-footer-progress-failed {
+  background-color: rgb(var(--danger-rgb));
+  box-shadow: 0 0 10px rgb(var(--danger-rgb) / 0.75);
+  animation: dockyard-footer-progress-fade 1.4s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockyard-footer-progress-indeterminate {
+    width: 100%;
+    background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.75), rgb(var(--success-rgb) / 0.75));
+    animation: none;
+  }
+}

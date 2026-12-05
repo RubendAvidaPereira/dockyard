@@ -1,9 +1,13 @@
 import { invoke } from '@tauri-apps/api/core'
+import { queryClient } from '@/app/queryClient'
+import { useAppStore } from '@/app/store/appStore'
+import { formatBytes } from '@/utils/format'
 import { TAURI_EVENTS } from './events'
 import { subscribe } from './subscribe'
 import type {
   AppSettingsPatch,
   ContainerStatsPoint,
+  ContainerSummary,
   CreateNetworkRequest,
   CreateStackRequest,
   CreateVolumeRequest,
@@ -14,6 +18,7 @@ import type {
   EngineUpdateCheckResult,
   EngineUpdateOutputChunk,
   EngineUpdateRuntimeSnapshot,
+  EngineUpdateStage,
   EngineUpdateStartRequest,
   EngineUpdateStatusEvent,
   ExecStartOptions,
@@ -29,17 +34,67 @@ import type {
   MultiLogBatchEvent,
   MultiLogStartRequest,
   MultiLogUpdateRequest,
+  PruneResult,
   PullProgressEvent,
   RunContainerRequest,
   SaveDaemonConfigRequest,
   StackDownOptions,
   StackOpStatusEvent,
   StackOutputChunk,
+  StackSummary,
   StackUpOptions,
   UpdateProgressEvent,
   UpdateStackRequest,
   VolumeExecStartOptions
 } from '@/domain/types'
+
+const ENGINE_UPDATE_STAGE_PROGRESS: Partial<Record<EngineUpdateStage, { progress: number; label: string }>> = {
+  preflight: { progress: 12, label: 'Engine upgrade: pre-flight checks...' },
+  'refreshing-repos': { progress: 28, label: 'Engine upgrade: refreshing packages...' },
+  'migrating-repo': { progress: 45, label: 'Engine upgrade: configuring Docker CE repo...' },
+  upgrading: { progress: 65, label: 'Engine upgrade: installing packages...' },
+  restarting: { progress: 80, label: 'Engine upgrade: restarting Docker...' },
+  reconnecting: { progress: 90, label: 'Engine upgrade: reconnecting...' },
+  verifying: { progress: 95, label: 'Engine upgrade: verifying version...' }
+}
+
+function resolveContainerName(id: string): string {
+  const containers = queryClient.getQueryData<ContainerSummary[]>(['containers'])
+  const match = containers?.find((c) => c.id === id || c.shortId === id)
+  return match?.name ?? id.slice(0, 12)
+}
+
+function resolveStackName(id: string): string {
+  const stacks = queryClient.getQueryData<StackSummary[]>(['stacks'])
+  const match = stacks?.find((s) => s.id === id)
+  return match?.name ?? id.replace(/^discovered:/, '')
+}
+
+async function trackCommand<T>(
+  opts: {
+    id?: string
+    runningLabel: string
+    completedLabel?: string | ((res: T) => string)
+    failedLabel?: string
+  },
+  fn: (cmdId: string) => Promise<T>
+): Promise<T> {
+  const store = useAppStore.getState()
+  const cmdId = store.startCommand(opts.runningLabel, opts.id)
+  try {
+    const result = await fn(cmdId)
+    const doneLabel =
+      typeof opts.completedLabel === 'function'
+        ? opts.completedLabel(result)
+        : (opts.completedLabel ?? opts.runningLabel.replace(/\.+$/, ''))
+    useAppStore.getState().finishCommand(cmdId, { ok: true, label: doneLabel })
+    return result
+  } catch (err) {
+    const failLabel = opts.failedLabel ?? `Failed: ${opts.runningLabel.replace(/\.+$/, '')}`
+    useAppStore.getState().finishCommand(cmdId, { ok: false, label: failLabel })
+    throw err
+  }
+}
 
 export function createTauriHarborApi(): HarborApi {
   return {
@@ -48,25 +103,116 @@ export function createTauriHarborApi(): HarborApi {
     getSystemInfo: () => invoke('engine_info'),
     getDiskUsage: () => invoke('engine_df'),
     getEngineStatsSnapshot: () => invoke('engine_stats_snapshot'),
-    switchEngine: (config: DockerConnectionConfig) => invoke('engine_switch', { config }),
+    switchEngine: (config: DockerConnectionConfig) =>
+      trackCommand(
+        {
+          runningLabel: 'Switching Docker engine...',
+          completedLabel: (next: DockerEngineStatus) =>
+            next.connected ? `Connected to ${next.targetLabel}` : 'Engine connection failed',
+          failedLabel: 'Failed to switch Docker engine'
+        },
+        () => invoke<DockerEngineStatus>('engine_switch', { config })
+      ),
     listWslDistros: () => invoke('engine_wsl_distros'),
     listSshConfigHosts: () => invoke('engine_ssh_config_hosts'),
-    testSshTarget: (req) => invoke('engine_ssh_test', { req }),
+    testSshTarget: (req) =>
+      trackCommand(
+        {
+          runningLabel: `Testing SSH target ${req.url}...`,
+          completedLabel: (res) => (res.ok ? 'SSH target verified' : 'SSH connection test failed')
+        },
+        () => invoke('engine_ssh_test', { req })
+      ),
     setSshTargetPassword: (targetId: string, password: string, remember: boolean) =>
       invoke('engine_ssh_set_password', { targetId, password, remember }),
     clearSshTargetPassword: (targetId: string) =>
       invoke('engine_ssh_clear_password', { targetId }),
     getDaemonConfig: (wslDistro?: string) =>
       invoke('engine_daemon_config_get', { wslDistro: wslDistro ?? null }),
-    saveDaemonConfig: (req: SaveDaemonConfigRequest) => invoke('engine_daemon_config_save', { req }),
+    saveDaemonConfig: (req: SaveDaemonConfigRequest) =>
+      trackCommand(
+        {
+          runningLabel: req.restart
+            ? 'Saving daemon.json & restarting Docker...'
+            : 'Saving daemon.json...',
+          completedLabel: req.restart ? 'Saved daemon.json & restarted' : 'Saved daemon.json'
+        },
+        () => invoke('engine_daemon_config_save', { req })
+      ),
     restartDaemon: (wslDistro?: string) =>
-      invoke('engine_daemon_restart', { wslDistro: wslDistro ?? null }),
+      trackCommand(
+        {
+          runningLabel: 'Restarting Docker daemon...',
+          completedLabel: 'Docker daemon restarted'
+        },
+        () => invoke('engine_daemon_restart', { wslDistro: wslDistro ?? null })
+      ),
     onDockerEvent: (cb) => subscribe<DockerEventMessage>(TAURI_EVENTS.ENGINE_EVENT, cb),
     onEngineStatusChanged: (cb) =>
       subscribe<DockerEngineStatus>(TAURI_EVENTS.ENGINE_STATUS_CHANGED, cb),
     checkEngineUpdate: (refreshRepo?: boolean) =>
-      invoke('engine_update_check', { refreshRepo: refreshRepo ?? false }),
-    startEngineUpdate: (req: EngineUpdateStartRequest) => invoke('engine_update_start', { req }),
+      refreshRepo
+        ? trackCommand(
+            {
+              runningLabel: 'Checking Docker Engine updates...',
+              completedLabel: 'Engine update check complete'
+            },
+            () => invoke('engine_update_check', { refreshRepo: true })
+          )
+        : invoke('engine_update_check', { refreshRepo: false }),
+    startEngineUpdate: async (req: EngineUpdateStartRequest) => {
+      const store = useAppStore.getState()
+      const cmdId = store.startCommand('Preparing Docker Engine upgrade...')
+      let targetOpId: string | null = null
+      let settled = false
+      let unsub: (() => void) | null = null
+
+      const finalize = (ok: boolean, label: string): void => {
+        if (settled) return
+        settled = true
+        unsub?.()
+        unsub = null
+        useAppStore.getState().finishCommand(cmdId, { ok, label })
+      }
+
+      try {
+        unsub = subscribe<EngineUpdateStatusEvent>(TAURI_EVENTS.ENGINE_UPDATE_STATUS, (evt) => {
+          if (!targetOpId || evt.opId !== targetOpId) return
+          const stageMeta = ENGINE_UPDATE_STAGE_PROGRESS[evt.stage]
+          if (stageMeta) {
+            useAppStore.getState().updateCommandProgress(cmdId, stageMeta)
+          } else if (evt.stage === 'completed') {
+            finalize(
+              true,
+              evt.newVersion
+                ? `Docker Engine updated to v${evt.newVersion}`
+                : 'Docker Engine updated'
+            )
+          } else if (evt.stage === 'failed' || evt.stage === 'cancelled') {
+            finalize(
+              false,
+              evt.stage === 'cancelled'
+                ? 'Docker Engine update cancelled'
+                : 'Docker Engine update failed'
+            )
+          }
+        })
+      } catch {
+        unsub = null
+      }
+
+      try {
+        const opId = await invoke<string>('engine_update_start', { req })
+        targetOpId = opId
+        if (!unsub) {
+          finalize(true, 'Docker Engine upgrade started')
+        }
+        return opId
+      } catch (err) {
+        finalize(false, 'Docker Engine upgrade failed to start')
+        throw err
+      }
+    },
     getEngineUpdateState: () => invoke('engine_update_state'),
     dismissEngineUpdateVersion: (targetKey: string, version?: string) =>
       invoke('engine_update_dismiss_version', { targetKey, version: version ?? null }),
@@ -78,38 +224,115 @@ export function createTauriHarborApi(): HarborApi {
     // Containers
     listContainers: () => invoke('containers_list'),
     inspectContainer: (id: string) => invoke('containers_inspect', { id }),
-    startContainer: (id: string) => invoke('containers_start', { id }),
-    stopContainer: (id: string) => invoke('containers_stop', { id }),
-    restartContainer: (id: string) => invoke('containers_restart', { id }),
-    pauseContainer: (id: string) => invoke('containers_pause', { id }),
-    unpauseContainer: (id: string) => invoke('containers_unpause', { id }),
-    removeContainer: (id: string, force?: boolean) =>
-      invoke('containers_remove', { id, force: force ?? null }),
-    createAndStartContainer: (req: RunContainerRequest) =>
-      invoke('containers_create_and_start', { req }),
+    startContainer: (id: string) => {
+      const name = resolveContainerName(id)
+      return trackCommand(
+        { runningLabel: `Starting container ${name}...`, completedLabel: `Started ${name}` },
+        () => invoke('containers_start', { id })
+      )
+    },
+    stopContainer: (id: string) => {
+      const name = resolveContainerName(id)
+      return trackCommand(
+        { runningLabel: `Stopping container ${name}...`, completedLabel: `Stopped ${name}` },
+        () => invoke('containers_stop', { id })
+      )
+    },
+    restartContainer: (id: string) => {
+      const name = resolveContainerName(id)
+      return trackCommand(
+        { runningLabel: `Restarting container ${name}...`, completedLabel: `Restarted ${name}` },
+        () => invoke('containers_restart', { id })
+      )
+    },
+    pauseContainer: (id: string) => {
+      const name = resolveContainerName(id)
+      return trackCommand(
+        { runningLabel: `Pausing container ${name}...`, completedLabel: `Paused ${name}` },
+        () => invoke('containers_pause', { id })
+      )
+    },
+    unpauseContainer: (id: string) => {
+      const name = resolveContainerName(id)
+      return trackCommand(
+        { runningLabel: `Resuming container ${name}...`, completedLabel: `Resumed ${name}` },
+        () => invoke('containers_unpause', { id })
+      )
+    },
+    removeContainer: (id: string, force?: boolean) => {
+      const name = resolveContainerName(id)
+      return trackCommand(
+        { runningLabel: `Removing container ${name}...`, completedLabel: `Removed ${name}` },
+        () => invoke('containers_remove', { id, force: force ?? null })
+      )
+    },
+    createAndStartContainer: (req: RunContainerRequest) => {
+      const label = req.name?.trim() || req.image
+      return trackCommand(
+        { runningLabel: `Creating container ${label}...`, completedLabel: `Started ${label}` },
+        () => invoke('containers_create_and_start', { req })
+      )
+    },
     listContainerFiles: (id: string, dirPath?: string) =>
       invoke('containers_files_list', { id, dirPath: dirPath ?? null }),
     readContainerFile: (id: string, filePath: string, opts) =>
       invoke('containers_file_read', { id, filePath, opts: opts ?? null }),
     writeContainerFile: (id: string, req: FsWriteFileRequest) =>
-      invoke('containers_file_write', { id, req }),
+      trackCommand(
+        { runningLabel: 'Saving container file...', completedLabel: 'Container file saved' },
+        () => invoke('containers_file_write', { id, req })
+      ),
     deleteContainerFile: (id: string, targetPath: string) =>
-      invoke('containers_file_delete', { id, targetPath }),
+      trackCommand(
+        { runningLabel: 'Deleting container path...', completedLabel: 'Container path deleted' },
+        () => invoke('containers_file_delete', { id, targetPath })
+      ),
     mkdirContainer: (id: string, dirPath: string) =>
-      invoke('containers_file_mkdir', { id, dirPath }),
+      trackCommand(
+        { runningLabel: 'Creating container folder...', completedLabel: 'Container folder created' },
+        () => invoke('containers_file_mkdir', { id, dirPath })
+      ),
     renameContainerFile: (id: string, oldPath: string, newPath: string) =>
-      invoke('containers_file_rename', { id, oldPath, newPath }),
+      trackCommand(
+        { runningLabel: 'Renaming container path...', completedLabel: 'Container path renamed' },
+        () => invoke('containers_file_rename', { id, oldPath, newPath })
+      ),
     exportContainerPath: (id: string, containerPath: string, hostDestPath: string) =>
-      invoke('containers_file_export', { id, containerPath, hostDestPath }),
+      trackCommand(
+        { runningLabel: 'Exporting container files...', completedLabel: 'Exported container files' },
+        () => invoke('containers_file_export', { id, containerPath, hostDestPath })
+      ),
     importHostPathToContainer: (id: string, hostSrcPath: string, containerDestDir: string) =>
-      invoke('containers_file_import', { id, hostSrcPath, containerDestDir }),
+      trackCommand(
+        {
+          runningLabel: 'Importing files to container...',
+          completedLabel: 'Imported files to container'
+        },
+        () => invoke('containers_file_import', { id, hostSrcPath, containerDestDir })
+      ),
     getContainerChanges: (id: string) => invoke('containers_changes', { id }),
     getContainerTop: (id: string, psArgs?: string) =>
       invoke('containers_top', { id, psArgs: psArgs ?? null }),
     getContainerMounts: (id: string) => invoke('containers_mounts', { id }),
     getContainerHealth: (id: string) => invoke('containers_health', { id }),
-    renameContainer: (id: string, name: string) => invoke('containers_rename', { id, name }),
-    pruneContainers: () => invoke('containers_prune'),
+    renameContainer: (id: string, name: string) =>
+      trackCommand(
+        { runningLabel: `Renaming container to ${name}...`, completedLabel: `Renamed to ${name}` },
+        () => invoke('containers_rename', { id, name })
+      ),
+    pruneContainers: () =>
+      trackCommand<PruneResult>(
+        {
+          runningLabel: 'Pruning stopped containers...',
+          completedLabel: (res) =>
+            `Pruned ${res.deletedCount} stopped container(s) (${formatBytes(res.spaceReclaimed)} reclaimed)`
+        },
+        async () => {
+          const res = await invoke<PruneResult>('containers_prune')
+          void queryClient.invalidateQueries({ queryKey: ['engine', 'df'] })
+          return res
+        }
+      ),
 
     // Logs
     startLogs: (containerId: string, tail?: number, timestamps?: boolean) =>
@@ -158,17 +381,88 @@ export function createTauriHarborApi(): HarborApi {
     listImages: () => invoke('images_list'),
     inspectImage: (id: string) => invoke('images_inspect', { id }),
     getImageHistory: (id: string) => invoke('images_history', { id }),
-    tagImage: (id: string, repo: string, tag?: string) =>
-      invoke('images_tag', { id, repo, tag: tag ?? null }),
-    pullImage: (imageRef: string, pullId: string) => invoke('images_pull', { imageRef, pullId }),
+    tagImage: (id: string, repo: string, tag?: string) => {
+      const fullTag = `${repo}:${tag || 'latest'}`
+      return trackCommand(
+        { runningLabel: `Tagging image ${fullTag}...`, completedLabel: `Tagged ${fullTag}` },
+        () => invoke('images_tag', { id, repo, tag: tag ?? null })
+      )
+    },
+    pullImage: (imageRef: string, pullId: string) =>
+      trackCommand(
+        {
+          id: pullId,
+          runningLabel: `Pulling ${imageRef}...`,
+          completedLabel: `Pulled ${imageRef}`,
+          failedLabel: `Failed to pull ${imageRef}`
+        },
+        async (cmdId) => {
+          const layers = new Map<string, { current: number; total: number }>()
+          let unsub: (() => void) | null = null
+          try {
+            unsub = subscribe<PullProgressEvent>(TAURI_EVENTS.IMAGES_PULL_PROGRESS, (evt) => {
+              if (evt.pullId !== pullId || !evt.id) return
+              if (evt.total && evt.total > 0) {
+                layers.set(evt.id, { current: evt.current ?? 0, total: evt.total })
+                let totalBytes = 0
+                let currentBytes = 0
+                for (const layer of layers.values()) {
+                  totalBytes += layer.total
+                  currentBytes += Math.min(layer.current, layer.total)
+                }
+                if (totalBytes > 0) {
+                  const pct = Math.min(99, Math.max(1, Math.round((currentBytes / totalBytes) * 100)))
+                  useAppStore.getState().updateCommandProgress(cmdId, {
+                    progress: pct,
+                    label: `Pulling ${imageRef} (${pct}%)...`
+                  })
+                }
+              }
+            })
+          } catch {
+            unsub = null
+          }
+
+          try {
+            await invoke('images_pull', { imageRef, pullId })
+          } finally {
+            unsub?.()
+          }
+        }
+      ),
     onPullProgress: (cb) => subscribe<PullProgressEvent>(TAURI_EVENTS.IMAGES_PULL_PROGRESS, cb),
     removeImage: (id: string, force?: boolean) =>
-      invoke('images_remove', { id, force: force ?? null }),
-    pruneImages: () => invoke('images_prune'),
+      trackCommand(
+        {
+          runningLabel: `Removing image ${id.replace(/^sha256:/, '').slice(0, 12)}...`,
+          completedLabel: 'Image removed'
+        },
+        () => invoke('images_remove', { id, force: force ?? null })
+      ),
+    pruneImages: () =>
+      trackCommand<PruneResult>(
+        {
+          runningLabel: 'Pruning unused images...',
+          completedLabel: (res) =>
+            `Unused images pruned (${formatBytes(res.spaceReclaimed)} reclaimed)`
+        },
+        async () => {
+          const res = await invoke<PruneResult>('images_prune')
+          void queryClient.invalidateQueries({ queryKey: ['engine', 'df'] })
+          return res
+        }
+      ),
 
     // Volumes
     listVolumes: () => invoke('volumes_list'),
-    createVolume: (req: CreateVolumeRequest) => invoke('volumes_create', { req }),
+    createVolume: (req: CreateVolumeRequest) =>
+      trackCommand(
+        {
+          runningLabel: `Creating volume ${req.name}...`,
+          completedLabel: `Created volume ${req.name}`
+        },
+        () => invoke('volumes_create', { req })
+      ),
     inspectVolume: (name: string) => invoke('volumes_inspect', { name }),
     getVolumeDetail: (name: string) => invoke('volumes_detail', { name }),
     getVolumeContainers: (name: string) => invoke('volumes_containers', { name }),
@@ -177,16 +471,35 @@ export function createTauriHarborApi(): HarborApi {
     readVolumeFile: (name: string, subPath: string, opts) =>
       invoke('volumes_file_read', { name, subPath, opts: opts ?? null }),
     writeVolumeFile: (name: string, req: FsWriteFileRequest) =>
-      invoke('volumes_file_write', { name, req }),
+      trackCommand(
+        { runningLabel: `Saving file in ${name}...`, completedLabel: 'Volume file saved' },
+        () => invoke('volumes_file_write', { name, req })
+      ),
     deleteVolumeFile: (name: string, subPath: string) =>
-      invoke('volumes_file_delete', { name, subPath }),
-    mkdirVolume: (name: string, subPath: string) => invoke('volumes_file_mkdir', { name, subPath }),
+      trackCommand(
+        { runningLabel: `Deleting path in ${name}...`, completedLabel: 'Volume path deleted' },
+        () => invoke('volumes_file_delete', { name, subPath })
+      ),
+    mkdirVolume: (name: string, subPath: string) =>
+      trackCommand(
+        { runningLabel: `Creating folder in ${name}...`, completedLabel: 'Volume folder created' },
+        () => invoke('volumes_file_mkdir', { name, subPath })
+      ),
     renameVolumeFile: (name: string, oldSubPath: string, newSubPath: string) =>
-      invoke('volumes_file_rename', { name, oldSubPath, newSubPath }),
+      trackCommand(
+        { runningLabel: `Renaming path in ${name}...`, completedLabel: 'Volume path renamed' },
+        () => invoke('volumes_file_rename', { name, oldSubPath, newSubPath })
+      ),
     exportVolumeFile: (name: string, subPath: string, hostDestPath: string) =>
-      invoke('volumes_file_export', { name, subPath, hostDestPath }),
+      trackCommand(
+        { runningLabel: `Exporting file from ${name}...`, completedLabel: 'Exported volume file' },
+        () => invoke('volumes_file_export', { name, subPath, hostDestPath })
+      ),
     importHostToVolume: (name: string, hostSrcPath: string, targetSubDir: string) =>
-      invoke('volumes_file_import', { name, hostSrcPath, targetSubDir }),
+      trackCommand(
+        { runningLabel: `Importing files to ${name}...`, completedLabel: 'Imported files to volume' },
+        () => invoke('volumes_file_import', { name, hostSrcPath, targetSubDir })
+      ),
     execInVolume: (name: string, cmd: string | string[], opts) =>
       invoke('volumes_exec_run', {
         name,
@@ -196,39 +509,168 @@ export function createTauriHarborApi(): HarborApi {
       }),
     startVolumeExec: (opts: VolumeExecStartOptions) => invoke('volumes_exec_start', { opts }),
     exportVolumeArchive: (name: string, hostDestPath: string, subpath?: string) =>
-      invoke('volumes_export_archive', { name, hostDestPath, subpath: subpath ?? null }),
+      trackCommand(
+        {
+          runningLabel: `Exporting archive for ${name}...`,
+          completedLabel: `Exported ${name} archive`
+        },
+        () => invoke('volumes_export_archive', { name, hostDestPath, subpath: subpath ?? null })
+      ),
     importVolumeArchive: (name: string, hostSrcPath: string, targetSubpath?: string) =>
-      invoke('volumes_import_archive', { name, hostSrcPath, targetSubpath: targetSubpath ?? null }),
+      trackCommand(
+        {
+          runningLabel: `Importing archive into ${name}...`,
+          completedLabel: `Imported archive into ${name}`
+        },
+        () => invoke('volumes_import_archive', { name, hostSrcPath, targetSubpath: targetSubpath ?? null })
+      ),
     cloneVolume: (sourceName: string, targetName: string) =>
-      invoke('volumes_clone', { sourceName, targetName }),
+      trackCommand(
+        {
+          runningLabel: `Cloning volume ${sourceName} → ${targetName}...`,
+          completedLabel: `Cloned volume to ${targetName}`
+        },
+        () => invoke('volumes_clone', { sourceName, targetName })
+      ),
     removeVolume: (name: string, force?: boolean) =>
-      invoke('volumes_remove', { name, force: force ?? null }),
-    pruneVolumes: () => invoke('volumes_prune'),
+      trackCommand(
+        {
+          runningLabel: `Removing volume ${name}...`,
+          completedLabel: `Removed volume ${name}`
+        },
+        () => invoke('volumes_remove', { name, force: force ?? null })
+      ),
+    pruneVolumes: () =>
+      trackCommand<PruneResult>(
+        {
+          runningLabel: 'Pruning unused volumes...',
+          completedLabel: (res) =>
+            `Unused volumes pruned (${formatBytes(res.spaceReclaimed)} reclaimed)`
+        },
+        async () => {
+          const res = await invoke<PruneResult>('volumes_prune')
+          void queryClient.invalidateQueries({ queryKey: ['engine', 'df'] })
+          return res
+        }
+      ),
 
     // Networks
     listNetworks: () => invoke('networks_list'),
-    createNetwork: (req: CreateNetworkRequest) => invoke('networks_create', { req }),
+    createNetwork: (req: CreateNetworkRequest) =>
+      trackCommand(
+        {
+          runningLabel: `Creating network ${req.name}...`,
+          completedLabel: `Created network ${req.name}`
+        },
+        () => invoke('networks_create', { req })
+      ),
     inspectNetwork: (id: string) => invoke('networks_inspect', { id }),
     connectNetwork: (networkId: string, containerId: string, opts) =>
-      invoke('networks_connect', { networkId, containerId, opts: opts ?? null }),
+      trackCommand(
+        {
+          runningLabel: 'Connecting container to network...',
+          completedLabel: 'Container connected to network'
+        },
+        () => invoke('networks_connect', { networkId, containerId, opts: opts ?? null })
+      ),
     disconnectNetwork: (networkId: string, containerId: string, force?: boolean) =>
-      invoke('networks_disconnect', { networkId, containerId, force: force ?? null }),
-    removeNetwork: (id: string) => invoke('networks_remove', { id }),
-    pruneNetworks: () => invoke('networks_prune'),
+      trackCommand(
+        {
+          runningLabel: 'Disconnecting container from network...',
+          completedLabel: 'Container disconnected from network'
+        },
+        () =>
+          invoke('networks_disconnect', { networkId, containerId, force: force ?? null })
+      ),
+    removeNetwork: (id: string) =>
+      trackCommand(
+        { runningLabel: 'Removing network...', completedLabel: 'Network removed' },
+        () => invoke('networks_remove', { id })
+      ),
+    pruneNetworks: () =>
+      trackCommand<PruneResult>(
+        {
+          runningLabel: 'Pruning unused networks...',
+          completedLabel: (res) => `Pruned ${res.deletedCount} unused network(s)`
+        },
+        () => invoke<PruneResult>('networks_prune')
+      ),
 
     // Stacks
     listStacks: () => invoke('stacks_list'),
     getStackFiles: (id: string) => invoke('stacks_get_files', { id }),
-    createStack: (req: CreateStackRequest) => invoke('stacks_create', { req }),
-    updateStack: (id: string, req: UpdateStackRequest) => invoke('stacks_update', { id, req }),
-    deleteStack: (req: DeleteStackRequest) => invoke('stacks_delete', { req }),
-    upStack: (id: string, opts?: StackUpOptions) => invoke('stacks_up', { id, opts: opts ?? null }),
-    downStack: (id: string, opts?: StackDownOptions) =>
-      invoke('stacks_down', { id, opts: opts ?? null }),
-    startStack: (id: string) => invoke('stacks_start', { id }),
-    stopStack: (id: string) => invoke('stacks_stop', { id }),
-    restartStack: (id: string) => invoke('stacks_restart', { id }),
-    pullStack: (id: string) => invoke('stacks_pull', { id }),
+    createStack: (req: CreateStackRequest) =>
+      trackCommand(
+        {
+          runningLabel: req.launchNow
+            ? `Creating & launching stack ${req.name}...`
+            : `Saving stack ${req.name}...`,
+          completedLabel: req.launchNow ? `Launched stack ${req.name}` : `Saved stack ${req.name}`
+        },
+        () => invoke('stacks_create', { req })
+      ),
+    updateStack: (id: string, req: UpdateStackRequest) => {
+      const name = resolveStackName(id)
+      return trackCommand(
+        {
+          runningLabel: req.redeploy ? `Redeploying stack ${name}...` : `Updating stack ${name}...`,
+          completedLabel: req.redeploy ? `Redeployed stack ${name}` : `Updated stack ${name}`
+        },
+        () => invoke('stacks_update', { id, req })
+      )
+    },
+    deleteStack: (req: DeleteStackRequest) => {
+      const name = resolveStackName(req.id)
+      return trackCommand(
+        { runningLabel: `Deleting stack ${name}...`, completedLabel: 'Stack deleted' },
+        () => invoke('stacks_delete', { req })
+      )
+    },
+    upStack: (id: string, opts?: StackUpOptions) => {
+      const name = resolveStackName(id)
+      return trackCommand(
+        { runningLabel: `Deploying stack ${name}...`, completedLabel: `Deployed stack ${name}` },
+        () => invoke('stacks_up', { id, opts: opts ?? null })
+      )
+    },
+    downStack: (id: string, opts?: StackDownOptions) => {
+      const name = resolveStackName(id)
+      return trackCommand(
+        { runningLabel: `Stopping stack ${name}...`, completedLabel: `Stopped stack ${name}` },
+        () => invoke('stacks_down', { id, opts: opts ?? null })
+      )
+    },
+    startStack: (id: string) => {
+      const name = resolveStackName(id)
+      return trackCommand(
+        { runningLabel: `Starting stack ${name}...`, completedLabel: `Started stack ${name}` },
+        () => invoke('stacks_start', { id })
+      )
+    },
+    stopStack: (id: string) => {
+      const name = resolveStackName(id)
+      return trackCommand(
+        { runningLabel: `Stopping stack ${name}...`, completedLabel: `Stopped stack ${name}` },
+        () => invoke('stacks_stop', { id })
+      )
+    },
+    restartStack: (id: string) => {
+      const name = resolveStackName(id)
+      return trackCommand(
+        { runningLabel: `Restarting stack ${name}...`, completedLabel: `Restarted stack ${name}` },
+        () => invoke('stacks_restart', { id })
+      )
+    },
+    pullStack: (id: string) => {
+      const name = resolveStackName(id)
+      return trackCommand(
+        {
+          runningLabel: `Pulling images for stack ${name}...`,
+          completedLabel: `Pulled images for ${name}`
+        },
+        () => invoke('stacks_pull', { id })
+      )
+    },
     getStackOutput: (id: string) => invoke('stacks_get_output', { id }),
     pickStackFile: (kind?: 'compose' | 'env') =>
       invoke('stacks_pick_file', { kind: kind ?? 'compose' }),
@@ -255,7 +697,36 @@ export function createTauriHarborApi(): HarborApi {
 
     // Updater
     checkForUpdates: () => invoke('updater_check'),
-    installUpdate: () => invoke('updater_install'),
+    installUpdate: () =>
+      trackCommand(
+        {
+          runningLabel: 'Downloading Dockyard update...',
+          completedLabel: 'Update installed',
+          failedLabel: 'Update installation failed'
+        },
+        async (cmdId) => {
+          let unsub: (() => void) | null = null
+          try {
+            unsub = subscribe<UpdateProgressEvent>(TAURI_EVENTS.UPDATER_PROGRESS, (evt) => {
+              useAppStore.getState().updateCommandProgress(cmdId, {
+                progress: evt.percent,
+                label:
+                  evt.stage === 'installing' || evt.stage === 'restarting'
+                    ? 'Installing Dockyard update...'
+                    : 'Downloading Dockyard update...'
+              })
+            })
+          } catch {
+            unsub = null
+          }
+
+          try {
+            await invoke('updater_install')
+          } finally {
+            unsub?.()
+          }
+        }
+      ),
     onUpdateProgress: (cb) => subscribe<UpdateProgressEvent>(TAURI_EVENTS.UPDATER_PROGRESS, cb),
 
     // External CLI & Host Explorer

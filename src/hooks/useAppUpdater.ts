@@ -29,8 +29,19 @@ export function useAppUpdater() {
       }
 
       setUpdateState({ updateStatus: 'checking', updateError: null })
+      const cmdId = !opts?.silent
+        ? useAppStore.getState().startCommand('Checking for Dockyard updates...')
+        : null
       try {
         const result = await window.harbor.checkForUpdates()
+        if (cmdId) {
+          useAppStore.getState().finishCommand(cmdId, {
+            ok: true,
+            label: result.available && result.version
+              ? `Update available: v${result.version}`
+              : 'Dockyard is up to date'
+          })
+        }
         setUpdateState({
           updateStatus: result.available ? 'available' : 'up-to-date',
           updateInfo: result,
@@ -55,6 +66,12 @@ export function useAppUpdater() {
         }
         return result
       } catch (err) {
+        if (cmdId) {
+          useAppStore.getState().finishCommand(cmdId, {
+            ok: false,
+            label: 'Update check failed'
+          })
+        }
         const message = err instanceof Error ? err.message : String(err)
         setUpdateState({
           updateStatus: 'error',

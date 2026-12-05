@@ -7,6 +7,7 @@ import {
   ArrowUpCircle,
   Bot,
   Box,
+  CheckCircle2,
   Copy,
   HardDrive,
   Lock,
@@ -43,6 +44,8 @@ export const StatusFooter: React.FC = () => {
   const queryClient = useQueryClient()
   const {
     recentEvents,
+    activeCommands,
+    lastCommandResult,
     setActiveNav,
     openSettingsSection,
     openContainerDetail,
@@ -220,6 +223,9 @@ export const StatusFooter: React.FC = () => {
 
   const health = summarizeContainerHealth(containers)
   const latestEvent = recentEvents[0]
+  const runningCommand = activeCommands.length > 0 ? activeCommands[activeCommands.length - 1] : null
+  const displayCommand = runningCommand ?? lastCommandResult
+  const extraCommandCount = Math.max(0, activeCommands.length - 1)
 
   const engineTooltip = connected
     ? [
@@ -243,8 +249,48 @@ export const StatusFooter: React.FC = () => {
   return (
     <footer
       ref={footerRef}
-      className="h-7 shrink-0 bg-sidebar border-t border-border px-3 flex items-center justify-between gap-3 text-[11px] text-secondary select-none relative z-30"
+      className="h-7 shrink-0 bg-sidebar border-t border-border px-3 flex items-center justify-between gap-3 text-[11px] text-secondary select-none relative z-30 transition-colors"
     >
+      {displayCommand && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-accent/[0.04] transition-opacity"
+          />
+          <div
+            role="progressbar"
+            aria-label={displayCommand.label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={
+              displayCommand.progress !== undefined
+                ? Math.round(displayCommand.progress)
+                : undefined
+            }
+            className="pointer-events-none absolute inset-x-0 -top-px h-[2.5px] overflow-hidden dockyard-footer-progress-track z-40"
+          >
+            {displayCommand.status === 'running' ? (
+              displayCommand.progress !== undefined ? (
+                <div
+                  className="h-full dockyard-footer-progress-determinate"
+                  style={{ width: `${Math.max(6, Math.min(100, displayCommand.progress))}%` }}
+                />
+              ) : (
+                <div className="h-full dockyard-footer-progress-indeterminate" />
+              )
+            ) : (
+              <div
+                className={`h-full w-full ${
+                  displayCommand.status === 'failed'
+                    ? 'dockyard-footer-progress-failed'
+                    : 'dockyard-footer-progress-complete'
+                }`}
+              />
+            )}
+          </div>
+        </>
+      )}
+
       {/* Left cluster: MCP Server + Docker Engine */}
       <div className="flex items-center gap-1 min-w-0">
         <div className="relative">
@@ -476,6 +522,41 @@ export const StatusFooter: React.FC = () => {
         )}
       </div>
 
+      {/* Center: Active / Recently Completed Command Status */}
+      {displayCommand && (
+        <div
+          role="status"
+          aria-live="polite"
+          title={displayCommand.label}
+          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border min-w-0 max-w-[260px] sm:max-w-[360px] relative z-10 ${
+            displayCommand.status === 'failed'
+              ? 'bg-danger-soft/70 border-danger/30 text-danger'
+              : displayCommand.status === 'completed'
+                ? 'bg-success-soft/70 border-success/30 text-success'
+                : 'bg-accent-soft/70 border-accent/30 text-primary'
+          }`}
+        >
+          {displayCommand.status === 'running' ? (
+            <PulsingDot size="xs" />
+          ) : displayCommand.status === 'failed' ? (
+            <AlertTriangle className="w-3 h-3 text-danger shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-3 h-3 text-success shrink-0" />
+          )}
+          <span className="truncate font-medium">{displayCommand.label}</span>
+          {displayCommand.status === 'running' && displayCommand.progress !== undefined && (
+            <span className="font-mono text-[10px] text-accent shrink-0">
+              {Math.round(displayCommand.progress)}%
+            </span>
+          )}
+          {extraCommandCount > 0 && (
+            <span className="px-1 rounded bg-elevated text-accent font-mono text-[10px] shrink-0">
+              +{extraCommandCount}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Right cluster: Container Health + Live Events + Disk Usage + Version */}
       <div className="flex items-center gap-1 shrink-0">
         {connected && (
@@ -502,7 +583,7 @@ export const StatusFooter: React.FC = () => {
               )}
             </button>
 
-            <div className="relative hidden lg:flex">
+            <div className={`relative ${displayCommand ? 'hidden xl:flex' : 'hidden lg:flex'}`}>
               <button
                 type="button"
                 onClick={() => setOpenPopover((prev) => (prev === 'events' ? null : 'events'))}

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { COMMAND_RESULT_HOLD_MS, useAppStore } from '../src/app/store/appStore'
 import type { ContainerSummary } from '../src/domain/types'
 import {
   buildMcpConfigSnippet,
@@ -105,5 +106,72 @@ describe('formatDockerEventSummary', () => {
         time: 1700000000
       })
     ).toBe('system reload')
+  })
+})
+
+describe('footer command activity lifecycle', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    useAppStore.getState().resetCommandActivity()
+  })
+
+  afterEach(() => {
+    useAppStore.getState().resetCommandActivity()
+    vi.useRealTimers()
+  })
+
+  it('tracks running commands, clamps progress, and auto-clears completion result', () => {
+    const id = useAppStore.getState().startCommand('Pruning unused images...')
+    expect(useAppStore.getState().activeCommands).toHaveLength(1)
+    expect(useAppStore.getState().activeCommands[0]).toMatchObject({
+      id,
+      label: 'Pruning unused images...',
+      status: 'running'
+    })
+    expect(useAppStore.getState().lastCommandResult).toBeNull()
+
+    useAppStore.getState().updateCommandProgress(id, { progress: 140, label: 'Pulling (100%)...' })
+    expect(useAppStore.getState().activeCommands[0].progress).toBe(100)
+    expect(useAppStore.getState().activeCommands[0].label).toBe('Pulling (100%)...')
+
+    useAppStore.getState().updateCommandProgress(id, { progress: -12 })
+    expect(useAppStore.getState().activeCommands[0].progress).toBe(0)
+
+    useAppStore.getState().finishCommand(id, { ok: true, label: 'Unused images pruned' })
+    expect(useAppStore.getState().activeCommands).toHaveLength(0)
+    expect(useAppStore.getState().lastCommandResult).toMatchObject({
+      id,
+      label: 'Unused images pruned',
+      progress: 100,
+      status: 'completed'
+    })
+
+    vi.advanceTimersByTime(COMMAND_RESULT_HOLD_MS)
+    expect(useAppStore.getState().lastCommandResult).toBeNull()
+  })
+
+  it('keeps progress active across concurrent commands and handles failures', () => {
+    const id1 = useAppStore.getState().startCommand('Pruning unused images...')
+    const id2 = useAppStore.getState().startCommand('Stopping web...')
+    expect(useAppStore.getState().activeCommands).toHaveLength(2)
+
+    useAppStore.getState().finishCommand(id1, { ok: true, label: 'Unused images pruned' })
+    expect(useAppStore.getState().activeCommands).toHaveLength(1)
+    expect(useAppStore.getState().lastCommandResult).toBeNull()
+
+    useAppStore.getState().finishCommand(id2, { ok: false, label: 'Failed to stop web' })
+    expect(useAppStore.getState().activeCommands).toHaveLength(0)
+    expect(useAppStore.getState().lastCommandResult).toMatchObject({
+      id: id2,
+      label: 'Failed to stop web',
+      status: 'failed'
+    })
+
+    // Starting a new command cancels the previous hold timer immediately
+    const id3 = useAppStore.getState().startCommand('Pruning unused networks...')
+    expect(useAppStore.getState().lastCommandResult).toBeNull()
+    vi.advanceTimersByTime(COMMAND_RESULT_HOLD_MS)
+    expect(useAppStore.getState().activeCommands).toHaveLength(1)
+    expect(useAppStore.getState().activeCommands[0].id).toBe(id3)
   })
 })

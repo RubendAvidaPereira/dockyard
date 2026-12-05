@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   Blocks,
   Box,
@@ -12,20 +13,22 @@ import {
   RotateCw,
   ScrollText,
   Search,
+  Sparkles,
   Square,
   Terminal,
   Trash2
 } from 'lucide-react'
 import type { ContainerSummary } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
-import { useContainers, useEngineStatus } from '@/hooks/useDockerQueries'
-import { formatRelativeTime } from '@/utils/format'
+import { queryKeys, useContainers, useEngineStatus } from '@/hooks/useDockerQueries'
+import { formatBytes, formatRelativeTime } from '@/utils/format'
 import { Badge, Button, EmptyState } from '@/components/ui'
 import { BulkActionBar, SelectCheckbox, useMultiSelect } from '@/components/ui/MultiSelect'
 
 type StatusFilter = 'all' | 'running' | 'stopped'
 
 export const Containers: React.FC = () => {
+  const queryClient = useQueryClient()
   const { openContainerDetail, openContainerFiles, openLogs, setActiveNav, addToast } = useAppStore()
   const { data: engineStatus } = useEngineStatus()
   const { data: containers = [], refetch } = useContainers(engineStatus?.connected ?? false)
@@ -189,6 +192,25 @@ export const Containers: React.FC = () => {
     }
   }
 
+  const handlePrune = async (): Promise<void> => {
+    try {
+      const res = await window.harbor.pruneContainers()
+      await refetch()
+      void queryClient.invalidateQueries({ queryKey: queryKeys.diskUsage })
+      addToast({
+        title: 'Stopped containers pruned',
+        description: `Removed ${res.deletedCount} container(s) · Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+        variant: 'success'
+      })
+    } catch (err) {
+      addToast({
+        title: 'Prune failed',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'danger'
+      })
+    }
+  }
+
   const filteredIds = useMemo(() => filtered.map((c) => c.id), [filtered])
 
   return (
@@ -240,6 +262,10 @@ export const Containers: React.FC = () => {
             </label>
           )}
 
+          <Button variant="secondary" size="sm" onClick={handlePrune}>
+            <Sparkles className="w-3.5 h-3.5" />
+            Prune Stopped
+          </Button>
           <Button variant="secondary" size="sm" onClick={() => setActiveNav('stacks')}>
             <Blocks className="w-3.5 h-3.5" />
             Stacks
