@@ -21,7 +21,7 @@ import type {
 import { useAppStore } from '@/app/store/appStore'
 import { queryKeys } from '@/hooks/useDockerQueries'
 import { formatBytes, formatRelativeTime } from '@/utils/format'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 
 interface ContainersActivityRowProps {
   containers: ContainerSummary[]
@@ -220,7 +220,7 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
                             aria-label={`Restart ${c.name}`}
                             className="p-1 rounded-md hover:bg-elevated text-secondary hover:text-primary disabled:opacity-40 transition-colors"
                           >
-                            <RotateCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
+                            {isBusy ? <PulsingDot size="sm" /> : <RotateCw className="w-3.5 h-3.5" />}
                           </button>
                         </>
                       ) : (

@@ -3,7 +3,7 @@ import { Monitor, RefreshCw, Server, ServerCrash, Settings, TerminalSquare } fro
 import type { DockerConnectionConfig, DockerEngineStatus } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { usePlatformInfo, useSettings, useWslDistros } from '@/hooks/useDockerQueries'
-import { Button } from '@/components/ui'
+import { Button, PulsingDot } from '@/components/ui'
 
 interface OfflineStateProps {
   status?: DockerEngineStatus
@@ -50,12 +50,12 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
           <div
             className={`p-3 rounded-xl border ${
               isConnecting
-                ? 'bg-accent-soft text-accent border-accent/25'
+                ? 'bg-success-soft text-success border-success/25'
                 : 'bg-danger-soft text-danger border-danger/25'
             }`}
           >
             {isConnecting ? (
-              <RefreshCw className="w-6 h-6 animate-spin" />
+              <PulsingDot size="lg" label="Connecting to Docker Engine" />
             ) : (
               <ServerCrash className="w-6 h-6" />
             )}
@@ -100,7 +100,11 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
 
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <Button variant="primary" onClick={handleRetry} disabled={busy || isConnecting}>
-            <RefreshCw className={`w-3.5 h-3.5 ${busy || isConnecting ? 'animate-spin' : ''}`} />
+            {busy || isConnecting ? (
+              <PulsingDot size="sm" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
             {isConnecting ? 'Connecting...' : 'Retry Connection'}
           </Button>
           <Button

@@ -20,7 +20,7 @@ import {
   useWslDistros
 } from '@/hooks/useDockerQueries'
 import { useEngineUpdater } from '@/hooks/useEngineUpdater'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 import { SshTargetsSection } from '@/features/settings/components/SshTargetsSection'
 
 export const HostsPage: React.FC = () => {
@@ -153,7 +153,7 @@ export const HostsPage: React.FC = () => {
             disabled={switchingKey !== null}
             onClick={() => void handleReconnect()}
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${switchingKey === 'reconnect' ? 'animate-spin' : ''}`} />
+            {switchingKey === 'reconnect' ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
             Reconnect
           </Button>
         </div>
@@ -162,11 +162,15 @@ export const HostsPage: React.FC = () => {
       {/* Active Target Summary */}
       <div className="rounded-xl bg-surface border border-border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={`w-2 h-2 rounded-full shrink-0 ${
-              connecting ? 'bg-warning animate-pulse' : connected ? 'bg-success' : 'bg-danger'
-            }`}
-          />
+          {connecting ? (
+            <PulsingDot size="xs" />
+          ) : (
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                connected ? 'bg-success' : 'bg-danger'
+              }`}
+            />
+          )}
           <span className="text-secondary">Active Target:</span>
           <span className="font-semibold text-primary truncate">
             {engineStatus?.targetLabel ?? 'Connecting...'}
@@ -203,9 +207,11 @@ export const HostsPage: React.FC = () => {
                   setEngineUpdateModalOpen(true)
                 }}
               >
-                <RefreshCw
-                  className={`w-3 h-3 ${engineUpdateStatus === 'checking' ? 'animate-spin' : ''}`}
-                />
+                {engineUpdateStatus === 'checking' ? (
+                  <PulsingDot size="xs" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
                 Check Engine
               </Button>
             )
@@ -251,7 +257,7 @@ export const HostsPage: React.FC = () => {
                   </div>
                 </div>
                 {busy ? (
-                  <RefreshCw className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />
+                  <PulsingDot size="sm" />
                 ) : active ? (
                   <Check className="w-4 h-4 text-accent shrink-0" />
                 ) : null}
@@ -280,7 +286,7 @@ export const HostsPage: React.FC = () => {
               disabled={scanningWsl}
               onClick={() => void refetchDistros()}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${scanningWsl ? 'animate-spin' : ''}`} />
+              {scanningWsl ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
               Scan
             </Button>
           </div>
@@ -327,7 +333,11 @@ export const HostsPage: React.FC = () => {
                           void handleSwitch(key, { mode: 'wsl', wslDistro: d.name })
                         }
                       >
-                        <Plug className="w-3.5 h-3.5" />
+                        {switchingKey === key ? (
+                          <PulsingDot size="sm" />
+                        ) : (
+                          <Plug className="w-3.5 h-3.5" />
+                        )}
                         {switchingKey === key
                           ? 'Connecting...'
                           : isActiveConnected
@@ -393,7 +403,7 @@ export const HostsPage: React.FC = () => {
             type="submit"
             disabled={!customHostInput.trim() || switchingKey !== null}
           >
-            <Plug className="w-3.5 h-3.5" />
+            {switchingKey === 'custom' ? <PulsingDot size="sm" /> : <Plug className="w-3.5 h-3.5" />}
             {switchingKey === 'custom' ? 'Connecting...' : 'Connect'}
           </Button>
         </form>

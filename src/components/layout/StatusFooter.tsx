@@ -11,7 +11,6 @@ import {
   HardDrive,
   Lock,
   Power,
-  RefreshCw,
   Settings,
   Shield,
   ShieldCheck,
@@ -19,7 +18,7 @@ import {
   Unlock
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 import {
   queryKeys,
   useContainers,
@@ -452,7 +451,7 @@ export const StatusFooter: React.FC = () => {
               >
                 {engineUpdateBusy ? (
                   <>
-                    <RefreshCw className="w-2.5 h-2.5 animate-spin" />
+                    <PulsingDot size="xs" />
                     <span>Updating...</span>
                   </>
                 ) : (

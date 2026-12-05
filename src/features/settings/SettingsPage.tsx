@@ -27,7 +27,7 @@ import {
   useSettings,
   useWslDistros
 } from '@/hooks/useDockerQueries'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 import { DaemonConfigSection } from '@/features/settings/components/DaemonConfigSection'
 import { EngineUpdateSection } from '@/features/settings/components/EngineUpdateSection'
 import { SshTargetsSection } from '@/features/settings/components/SshTargetsSection'
@@ -361,7 +361,7 @@ export const Settings: React.FC = () => {
                 Select WSL2 Distribution
               </span>
               <Button size="sm" variant="ghost" onClick={() => refetchDistros()}>
-                <RefreshCw className={`w-3 h-3 ${scanningWsl ? 'animate-spin' : ''}`} />
+                {scanningWsl ? <PulsingDot size="xs" /> : <RefreshCw className="w-3 h-3" />}
                 Scan
               </Button>
             </div>
@@ -1007,7 +1007,11 @@ export const Settings: React.FC = () => {
               disabled={updateStatus === 'checking'}
               onClick={() => void checkForUpdates({ silent: false })}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${updateStatus === 'checking' ? 'animate-spin' : ''}`} />
+              {updateStatus === 'checking' ? (
+                <PulsingDot size="sm" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
               {updateStatus === 'checking' ? 'Checking...' : 'Check for Updates'}
             </Button>
           </div>
@@ -1016,7 +1020,7 @@ export const Settings: React.FC = () => {
 
       <div className="flex justify-end">
         <Button variant="primary" onClick={handleSaveAndConnect} disabled={saving}>
-          <Save className="w-4 h-4" />
+          {saving ? <PulsingDot size="md" /> : <Save className="w-4 h-4" />}
           {saving ? 'Applying...' : 'Save & Apply'}
         </Button>
       </div>

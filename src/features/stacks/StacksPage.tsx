@@ -9,7 +9,6 @@ import {
   EyeOff,
   FileCode2,
   FolderOpen,
-  Loader2,
   Pencil,
   Play,
   Plus,
@@ -32,7 +31,7 @@ import type {
 } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useEngineStatus, useSettings, useStacks } from '@/hooks/useDockerQueries'
-import { Badge, Button, EmptyState, Modal } from '@/components/ui'
+import { Badge, Button, EmptyState, Modal, PulsingDot } from '@/components/ui'
 import { BulkActionBar, SelectCheckbox, useMultiSelect } from '@/components/ui/MultiSelect'
 
 type StatusFilter = 'all' | 'running' | 'stopped'
@@ -673,7 +672,7 @@ export const Stacks: React.FC = () => {
                         {stack.name}
                       </span>
                       <Badge variant={statusBadgeVariant(stack.status)}>
-                        {isDeploying && <Loader2 className="w-3 h-3 animate-spin" />}
+                        {isDeploying && <PulsingDot size="xs" />}
                         {statusLabel(stack)}
                       </Badge>
                       <Badge variant={stack.managed ? 'accent' : 'muted'}>
@@ -865,9 +864,7 @@ export const Stacks: React.FC = () => {
                       <span className="flex items-center gap-1.5 font-medium">
                         <Terminal className="w-3 h-3 text-accent" />
                         Compose Output
-                        {outputBuf?.running && (
-                          <Loader2 className="w-3 h-3 animate-spin text-accent" />
-                        )}
+                        {outputBuf?.running && <PulsingDot size="xs" />}
                       </span>
                       <div className="flex items-center gap-2">
                         <button
@@ -1166,7 +1163,7 @@ export const Stacks: React.FC = () => {
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={submitting}>
-              {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {submitting && <PulsingDot size="sm" />}
               {launchNow ? 'Add & Launch Stack' : 'Save Stack'}
             </Button>
           </div>
@@ -1307,7 +1304,7 @@ export const Stacks: React.FC = () => {
                 Save
               </Button>
               <Button variant="primary" disabled={submitting} onClick={() => handleSaveEdit(true)}>
-                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {submitting && <PulsingDot size="sm" />}
                 Save & Redeploy
               </Button>
             </div>

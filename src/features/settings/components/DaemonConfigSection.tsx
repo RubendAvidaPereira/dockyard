@@ -19,7 +19,7 @@ import {
 } from '@/domain/daemonConfig'
 import { useAppStore } from '@/app/store/appStore'
 import { queryKeys, useDaemonConfig } from '@/hooks/useDockerQueries'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 
 interface DaemonConfigSectionProps {
   wslDistro?: string
@@ -270,7 +270,7 @@ export const DaemonConfigSection: React.FC<DaemonConfigSectionProps> = ({ wslDis
             disabled={isFetching || saving || restarting}
             title="Reload daemon.json from disk"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+            {isFetching ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
             Reload
           </Button>
         </div>
@@ -471,7 +471,7 @@ export const DaemonConfigSection: React.FC<DaemonConfigSectionProps> = ({ wslDis
                 onClick={() => void handleRestartOnly()}
                 disabled={saving || restarting}
               >
-                <RotateCw className={`w-3.5 h-3.5 ${restarting ? 'animate-spin' : ''}`} />
+                {restarting ? <PulsingDot size="sm" /> : <RotateCw className="w-3.5 h-3.5" />}
                 {restarting ? 'Restarting...' : 'Restart Docker'}
               </Button>
             )}
@@ -493,7 +493,7 @@ export const DaemonConfigSection: React.FC<DaemonConfigSectionProps> = ({ wslDis
                 onClick={() => void handleSave(true)}
                 disabled={!validation.valid || saving || restarting}
               >
-                <RotateCw className={`w-3.5 h-3.5 ${saving ? 'animate-spin' : ''}`} />
+                {saving ? <PulsingDot size="sm" /> : <RotateCw className="w-3.5 h-3.5" />}
                 {saving ? 'Applying...' : 'Save & Restart Docker'}
               </Button>
             )}

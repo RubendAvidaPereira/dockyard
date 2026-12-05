@@ -10,7 +10,6 @@ import {
   Clock,
   Copy,
   Download,
-  Loader2,
   PanelLeftClose,
   PanelLeftOpen,
   Pause,
@@ -23,7 +22,7 @@ import {
   X
 } from 'lucide-react'
 import type { LogLevel } from '@/domain/types'
-import { Button } from '@/components/ui'
+import { Button, PulsingDot } from '@/components/ui'
 
 export type TimeRangePreset = 'tail-150' | '5m' | '15m' | '1h' | '6h' | '24h' | 'all'
 export type TimestampMode = 'local' | 'iso' | 'off'
@@ -298,11 +297,7 @@ export const LogsToolbar: React.FC<LogsToolbarProps> = ({
               <option value={5}>Context: ±5</option>
             </select>
             <Button size="sm" variant="primary" onClick={onRunSearch} disabled={isSearching}>
-              {isSearching ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Search className="w-3.5 h-3.5" />
-              )}
+              {isSearching ? <PulsingDot size="sm" /> : <Search className="w-3.5 h-3.5" />}
               Run Search
             </Button>
           </>

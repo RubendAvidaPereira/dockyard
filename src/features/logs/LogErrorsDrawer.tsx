@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react'
-import { AlertTriangle, Bookmark, Loader2, RefreshCw, Search, X } from 'lucide-react'
+import { AlertTriangle, Bookmark, RefreshCw, Search, X } from 'lucide-react'
 import type { LogEntry, LogSummaryResponse } from '@/domain/types'
-import { Button } from '@/components/ui'
+import { Button, PulsingDot } from '@/components/ui'
 import { formatRelativeTime } from '@/utils/format'
 import { getContainerColor } from './logColors'
 
@@ -83,11 +83,7 @@ export const LogErrorsDrawer: React.FC<LogErrorsDrawerProps> = ({
               disabled={loading || selectedCount === 0}
               title="Re-scan selected containers"
             >
-              {loading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5" />
-              )}
+              {loading ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
             </Button>
           )}
           <button
@@ -137,7 +133,7 @@ export const LogErrorsDrawer: React.FC<LogErrorsDrawerProps> = ({
             </div>
           ) : loading && !summary ? (
             <div className="text-xs text-secondary text-center py-8 flex flex-col items-center gap-2">
-              <Loader2 className="w-4 h-4 animate-spin text-accent" />
+              <PulsingDot size="md" label="Scanning logs" />
               Scanning logs on demand...
             </div>
           ) : (

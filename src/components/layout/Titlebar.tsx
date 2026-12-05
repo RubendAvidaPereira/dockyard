@@ -20,6 +20,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import dockyardIcon from '@/assets/dockyard-icon.png'
 import type { DockerConnectionConfig } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
+import { PulsingDot } from '@/components/ui'
 import { useAppUpdater } from '@/hooks/useAppUpdater'
 import { useEngineStatus, usePlatformInfo, useSettings, useWslDistros } from '@/hooks/useDockerQueries'
 
@@ -158,15 +159,15 @@ export const Titlebar: React.FC = () => {
                 : 'Switch Docker Engine (Windows / WSL2 / SSH)'
             }
           >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                switching || engineStatus?.connecting
-                  ? 'bg-warning animate-pulse'
-                  : isConnected
-                    ? 'bg-success'
-                    : 'bg-danger'
-              }`}
-            />
+            {switching || engineStatus?.connecting ? (
+              <PulsingDot size="xs" />
+            ) : (
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isConnected ? 'bg-success' : 'bg-danger'
+                }`}
+              />
+            )}
             <span className="max-w-[180px] truncate">
               {switching ? 'Switching...' : engineStatus?.targetLabel ?? 'Connecting...'}
             </span>
@@ -336,7 +337,7 @@ export const Titlebar: React.FC = () => {
           >
             {updateStatus === 'downloading' || updateStatus === 'installing' ? (
               <>
-                <RefreshCw className="w-3 h-3 animate-spin" />
+                <PulsingDot size="xs" />
                 <span>
                   {updateStatus === 'installing'
                     ? 'Installing...'

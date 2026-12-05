@@ -15,7 +15,7 @@ import {
   TerminalSquare
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
-import { Badge, Button, Modal } from '@/components/ui'
+import { Badge, Button, Modal, PulsingDot } from '@/components/ui'
 import {
   formatCapabilityLabel,
   formatPackageFlavorLabel,
@@ -173,7 +173,7 @@ export const EngineUpdateModal: React.FC = () => {
               disabled={checking}
               onClick={() => void checkForEngineUpdates({ silent: false, refreshRepo: true })}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+              {checking ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
               {checking ? 'Checking...' : 'Check Now'}
             </Button>
           </div>
@@ -232,7 +232,7 @@ export const EngineUpdateModal: React.FC = () => {
                   }
                   title="Re-check upstream releases and target packages"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+                  {checking ? <PulsingDot size="sm" /> : <RefreshCw className="w-3.5 h-3.5" />}
                   Re-check
                 </Button>
               </div>
@@ -441,7 +441,7 @@ export const EngineUpdateModal: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-medium text-primary flex items-center gap-1.5">
                     {isBusy ? (
-                      <RefreshCw className="w-3.5 h-3.5 text-accent animate-spin" />
+                      <PulsingDot size="sm" />
                     ) : stage === 'completed' ? (
                       <CheckCircle2 className="w-3.5 h-3.5 text-success" />
                     ) : (

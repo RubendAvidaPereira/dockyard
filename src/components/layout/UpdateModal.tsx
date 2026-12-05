@@ -1,6 +1,6 @@
 import React from 'react'
-import { ArrowUpCircle, Check, Copy, Download, ExternalLink, RefreshCw } from 'lucide-react'
-import { Badge, Button, Modal } from '@/components/ui'
+import { ArrowUpCircle, Check, Copy, Download, ExternalLink } from 'lucide-react'
+import { Badge, Button, Modal, PulsingDot } from '@/components/ui'
 import { useAppStore } from '@/app/store/appStore'
 import { useAppUpdater } from '@/hooks/useAppUpdater'
 import { usePlatformInfo } from '@/hooks/useDockerQueries'
@@ -110,7 +110,7 @@ export const UpdateModal: React.FC = () => {
           <div className="space-y-2 rounded-xl bg-base/60 border border-border p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="flex items-center gap-1.5 font-medium text-primary">
-                <RefreshCw className="w-3.5 h-3.5 text-accent animate-spin" />
+                <PulsingDot size="sm" />
                 {status === 'installing'
                   ? progress?.message ?? 'Installing update & restarting...'
                   : 'Downloading update package...'}

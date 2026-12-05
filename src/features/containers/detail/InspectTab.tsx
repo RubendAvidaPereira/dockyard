@@ -16,7 +16,7 @@ import {
 import { MASK_BULLETS, REDACTED_VALUE, redactEnvEntry, redactJsonValue } from '@/domain/redaction'
 import { queryKeys, useSettings } from '@/hooks/useDockerQueries'
 import { useAppStore } from '@/app/store/appStore'
-import { Badge, Button } from '@/components/ui'
+import { Badge, Button, PulsingDot } from '@/components/ui'
 
 interface InspectTabProps {
   containerId: string
@@ -304,7 +304,7 @@ export const InspectTab: React.FC<InspectTabProps> = ({ containerId, isRunning }
             </h3>
             {isRunning && (
               <Button size="sm" variant="ghost" onClick={() => void refetchTop()}>
-                <RefreshCw className={`w-3 h-3 ${topLoading ? 'animate-spin' : ''}`} />
+                {topLoading ? <PulsingDot size="xs" /> : <RefreshCw className="w-3 h-3" />}
               </Button>
             )}
           </div>
