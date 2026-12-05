@@ -6,10 +6,12 @@ import {
   Box,
   ExternalLink,
   FolderTree,
+  Gamepad2,
   HardDrive,
   Layers,
   LayoutDashboard,
   Network,
+  Palette,
   ScrollText,
   Search,
   Server,
@@ -27,6 +29,7 @@ import {
   useVolumes
 } from '@/hooks/useDockerQueries'
 import { useEngineUpdater } from '@/hooks/useEngineUpdater'
+import { THEME_COLORS, THEME_STYLES } from '@/domain/themes'
 import { formatBytes } from '@/utils/format'
 
 interface PaletteAction {
@@ -47,6 +50,8 @@ export const CommandPalette: React.FC = () => {
     openContainerFiles,
     openVolumeDetail,
     openHostTerminal,
+    setThemeStyle,
+    setThemeColor,
     addToast
   } = useAppStore()
   const queryClient = useQueryClient()
@@ -390,12 +395,47 @@ export const CommandPalette: React.FC = () => {
         ]
       : []
 
+    const themeItems: PaletteAction[] = [
+      ...THEME_STYLES.map((styleOpt) => ({
+        id: `theme-style-${styleOpt.id}`,
+        label: `Theme Style: ${styleOpt.label}`,
+        subtitle: styleOpt.badge,
+        icon:
+          styleOpt.id === 'retro' ? (
+            <Gamepad2 className="w-4 h-4 text-accent" />
+          ) : (
+            <Sparkles className="w-4 h-4 text-accent" />
+          ),
+        onSelect: () => {
+          setThemeStyle(styleOpt.id)
+          void window.harbor
+            .updateSettings({ themeStyle: styleOpt.id })
+            .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.settings }))
+            .catch(() => {})
+        }
+      })),
+      ...THEME_COLORS.map((preset) => ({
+        id: `theme-color-${preset.id}`,
+        label: `Theme Color: ${preset.label}`,
+        subtitle: preset.isBase ? 'Pastel-Blue Base (Default)' : 'Applied to Aesthetic & Retro',
+        icon: <Palette className="w-4 h-4 text-accent" />,
+        onSelect: () => {
+          setThemeColor(preset.id)
+          void window.harbor
+            .updateSettings({ themeColor: preset.id })
+            .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.settings }))
+            .catch(() => {})
+        }
+      }))
+    ]
+
     const all = [
       ...containerItems,
       ...volumeItems,
       ...sshEngineItems,
       ...hostShellItems,
       ...commandItems,
+      ...themeItems,
       ...navItems
     ]
     const q = query.trim().toLowerCase()
@@ -419,6 +459,8 @@ export const CommandPalette: React.FC = () => {
     openContainerFiles,
     openVolumeDetail,
     openHostTerminal,
+    setThemeStyle,
+    setThemeColor,
     addToast,
     engineStatus?.connected,
     engineStatus?.targetLabel,

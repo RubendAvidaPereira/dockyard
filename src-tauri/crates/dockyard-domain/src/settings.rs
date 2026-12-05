@@ -13,6 +13,26 @@ pub enum ThemeMode {
     System,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeStyle {
+    #[default]
+    Aesthetic,
+    Retro,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeColor {
+    #[default]
+    PastelBlue,
+    OceanCyan,
+    SynthViolet,
+    ArcadeRose,
+    EmeraldMint,
+    SunsetAmber,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -82,6 +102,10 @@ pub struct AppSettings {
     #[serde(default)]
     pub ssh_targets: Vec<SshEngineTarget>,
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub theme_style: ThemeStyle,
+    #[serde(default)]
+    pub theme_color: ThemeColor,
     pub log_buffer_limit: u32,
     pub mcp: McpSettings,
     pub launch_at_startup: bool,
@@ -110,6 +134,8 @@ impl Default for AppSettings {
             connection: DockerConnectionConfig::default(),
             ssh_targets: Vec::new(),
             theme: ThemeMode::Dark,
+            theme_style: ThemeStyle::Aesthetic,
+            theme_color: ThemeColor::PastelBlue,
             log_buffer_limit: 2000,
             mcp: McpSettings::default(),
             launch_at_startup: false,
@@ -132,6 +158,8 @@ pub struct AppSettingsPatch {
     pub connection: Option<DockerConnectionConfigPatch>,
     pub ssh_targets: Option<Vec<SshEngineTarget>>,
     pub theme: Option<ThemeMode>,
+    pub theme_style: Option<ThemeStyle>,
+    pub theme_color: Option<ThemeColor>,
     pub log_buffer_limit: Option<u32>,
     pub mcp: Option<McpSettingsPatch>,
     pub launch_at_startup: Option<bool>,

@@ -4,7 +4,9 @@ import type {
   EngineUpdateAction,
   EngineUpdateCheckResult,
   EngineUpdateStage,
+  ThemeColor,
   ThemeMode,
+  ThemeStyle,
   UpdateCheckResult,
   UpdateProgressEvent
 } from '@/domain/types'
@@ -74,6 +76,8 @@ interface AppState {
   sidebarCollapsed: boolean
   theme: ThemeMode
   resolvedTheme: 'dark' | 'light'
+  themeStyle: ThemeStyle
+  themeColor: ThemeColor
   commandPaletteOpen: boolean
   toasts: ToastItem[]
   recentEvents: DockerEventMessage[]
@@ -120,6 +124,8 @@ interface AppState {
   toggleSidebar: () => void
   setTheme: (theme: ThemeMode) => void
   setResolvedTheme: (resolved: 'dark' | 'light') => void
+  setThemeStyle: (themeStyle: ThemeStyle) => void
+  setThemeColor: (themeColor: ThemeColor) => void
   setCommandPaletteOpen: (open: boolean) => void
   addToast: (toast: Omit<ToastItem, 'id'>) => void
   removeToast: (id: string) => void
@@ -162,6 +168,8 @@ export const useAppStore = create<AppState>((set) => ({
   sidebarCollapsed: false,
   theme: 'dark',
   resolvedTheme: 'dark',
+  themeStyle: 'aesthetic',
+  themeColor: 'pastel-blue',
   commandPaletteOpen: false,
   toasts: [],
   recentEvents: [],
@@ -272,6 +280,8 @@ export const useAppStore = create<AppState>((set) => ({
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setTheme: (theme) => set({ theme }),
   setResolvedTheme: (resolvedTheme) => set({ resolvedTheme }),
+  setThemeStyle: (themeStyle) => set({ themeStyle }),
+  setThemeColor: (themeColor) => set({ themeColor }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   addToast: (toast) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`

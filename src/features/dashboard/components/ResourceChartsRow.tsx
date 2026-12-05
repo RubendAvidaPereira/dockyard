@@ -460,10 +460,10 @@ export const ResourceChartsRow: React.FC<ResourceChartsRowProps> = ({
                         activeTab === 'live' && liveMetric === 'ram'
                           ? idx === 0
                             ? 'var(--success)'
-                            : 'rgba(134, 207, 168, 0.72)'
+                            : 'rgb(var(--success-rgb) / 0.72)'
                           : idx === 0
                             ? 'var(--accent)'
-                            : 'rgba(126, 182, 232, 0.72)'
+                            : 'rgb(var(--accent-rgb) / 0.72)'
                       }
                     />
                   ))}

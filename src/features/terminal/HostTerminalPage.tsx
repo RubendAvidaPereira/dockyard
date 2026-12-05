@@ -65,6 +65,8 @@ export interface HostTerminalPageProps {
 export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible }) => {
   const {
     resolvedTheme,
+    themeStyle,
+    themeColor,
     pendingHostTerminalProfileId,
     pendingHostTerminalCommand,
     clearPendingHostTerminalProfile,
@@ -668,6 +670,8 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
                   isActive={active}
                   isVisible={isVisible}
                   resolvedTheme={resolvedTheme}
+                  themeStyle={themeStyle}
+                  themeColor={themeColor}
                   reconnectKey={tab.reconnectKey}
                   onStatusChange={(status, exitCode, error) =>
                     updateTabStatus(tab.id, status, exitCode, error)

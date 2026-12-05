@@ -29,7 +29,10 @@ export const Button: React.FC<ButtonProps> = ({
   }
 
   return (
-    <button className={`${base} ${variants[variant]} ${sizes[size]} ${className}`} {...props}>
+    <button
+      className={`dockyard-btn dockyard-btn-${variant} ${base} ${variants[variant]} ${sizes[size]} ${className}`}
+      {...props}
+    >
       {children}
     </button>
   )
@@ -56,7 +59,7 @@ export const Badge: React.FC<BadgeProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-full border ${styles[variant]} ${className}`}
+      className={`dockyard-badge inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-full border ${styles[variant]} ${className}`}
     >
       {children}
     </span>
@@ -86,7 +89,7 @@ export const Modal: React.FC<ModalProps> = ({
       onClick={onClose}
     >
       <div
-        className={`w-full ${maxWidth} rounded-xl bg-surface border border-border shadow-2xl overflow-hidden`}
+        className={`dockyard-modal-panel w-full ${maxWidth} rounded-xl bg-surface border border-border shadow-2xl overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-border bg-sidebar/60">

@@ -7,7 +7,7 @@ use crate::config::paths::get_user_data_dir;
 use crate::config::ssh_secrets;
 use dockyard_domain::{
     AppSettings, AppSettingsPatch, ConnectionMode, DockerConnectionConfig, McpSettings,
-    SshAuthMethod, SshEngineTarget, ThemeMode,
+    SshAuthMethod, SshEngineTarget, ThemeColor, ThemeMode, ThemeStyle,
 };
 
 pub const DEFAULT_MCP_PORT: u16 = 47832;
@@ -67,6 +67,18 @@ pub fn load_settings() -> AppSettings {
     if let Some(theme_val) = val.get("theme") {
         if let Ok(parsed_theme) = serde_json::from_value::<ThemeMode>(theme_val.clone()) {
             settings.theme = parsed_theme;
+        }
+    }
+
+    if let Some(style_val) = val.get("themeStyle") {
+        if let Ok(parsed_style) = serde_json::from_value::<ThemeStyle>(style_val.clone()) {
+            settings.theme_style = parsed_style;
+        }
+    }
+
+    if let Some(color_val) = val.get("themeColor") {
+        if let Ok(parsed_color) = serde_json::from_value::<ThemeColor>(color_val.clone()) {
+            settings.theme_color = parsed_color;
         }
     }
 
@@ -263,6 +275,12 @@ pub fn save_settings(partial: AppSettingsPatch) -> Result<AppSettings, String> {
     }
     if let Some(theme) = partial.theme {
         next.theme = theme;
+    }
+    if let Some(theme_style) = partial.theme_style {
+        next.theme_style = theme_style;
+    }
+    if let Some(theme_color) = partial.theme_color {
+        next.theme_color = theme_color;
     }
     if let Some(limit) = partial.log_buffer_limit {
         next.log_buffer_limit = limit.max(200);
@@ -551,6 +569,53 @@ mod tests {
             reloaded.dismissed_engine_versions.get("wsl:Ubuntu").map(String::as_str),
             Some("28.1.0")
         );
+
+        clear_user_data_dir();
+    }
+
+    #[test]
+    fn theme_style_and_color_roundtrip_and_defaults() {
+        let _guard = USER_DATA_DIR_TEST_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        set_user_data_dir(tmp.path().to_path_buf());
+
+        let defaults = load_settings();
+        assert_eq!(defaults.theme, ThemeMode::Dark);
+        assert_eq!(defaults.theme_style, ThemeStyle::Aesthetic);
+        assert_eq!(defaults.theme_color, ThemeColor::PastelBlue);
+
+        // Legacy settings.json without themeStyle/themeColor falls back to defaults
+        let settings_file = tmp.path().join("settings.json");
+        fs::write(&settings_file, r#"{"theme":"light","logBufferLimit":1500}"#).unwrap();
+        let legacy = load_settings();
+        assert_eq!(legacy.theme, ThemeMode::Light);
+        assert_eq!(legacy.theme_style, ThemeStyle::Aesthetic);
+        assert_eq!(legacy.theme_color, ThemeColor::PastelBlue);
+
+        // Saving Retro + ArcadeRose persists across reloads and unrelated patches
+        let saved = save_settings(AppSettingsPatch {
+            theme: Some(ThemeMode::Dark),
+            theme_style: Some(ThemeStyle::Retro),
+            theme_color: Some(ThemeColor::ArcadeRose),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(saved.theme_style, ThemeStyle::Retro);
+        assert_eq!(saved.theme_color, ThemeColor::ArcadeRose);
+
+        let after_unrelated = save_settings(AppSettingsPatch {
+            log_buffer_limit: Some(3000),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(after_unrelated.theme_style, ThemeStyle::Retro);
+        assert_eq!(after_unrelated.theme_color, ThemeColor::ArcadeRose);
+
+        let reloaded = load_settings();
+        assert_eq!(reloaded.theme, ThemeMode::Dark);
+        assert_eq!(reloaded.theme_style, ThemeStyle::Retro);
+        assert_eq!(reloaded.theme_color, ThemeColor::ArcadeRose);
+        assert_eq!(reloaded.log_buffer_limit, 3000);
 
         clear_user_data_dir();
     }

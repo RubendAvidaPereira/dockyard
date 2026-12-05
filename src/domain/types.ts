@@ -747,6 +747,16 @@ export interface CreateNetworkRequest {
 
 export type ThemeMode = 'dark' | 'light' | 'system'
 
+export type ThemeStyle = 'aesthetic' | 'retro'
+
+export type ThemeColor =
+  | 'pastel-blue'
+  | 'ocean-cyan'
+  | 'synth-violet'
+  | 'arcade-rose'
+  | 'emerald-mint'
+  | 'sunset-amber'
+
 export interface McpSettings {
   enabled: boolean
   port: number
@@ -798,6 +808,8 @@ export interface AppSettings {
   connection: DockerConnectionConfig
   sshTargets?: SshEngineTarget[]
   theme: ThemeMode
+  themeStyle?: ThemeStyle
+  themeColor?: ThemeColor
   logBufferLimit: number
   mcp: McpSettings
   launchAtStartup: boolean
