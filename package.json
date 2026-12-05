@@ -1,6 +1,6 @@
 {
   "name": "dockyard",
-  "version": "1.0.3",
+  "version": "1.2.0",
   "description": "A calm, modern Tauri + Rust Docker Desktop alternative for Windows, WSL2, and Linux",
   "author": "Dockyard",
   "license": "MIT",

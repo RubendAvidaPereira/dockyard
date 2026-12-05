@@ -987,7 +987,7 @@ dependencies = [
 
 [[package]]
 name = "dockyard"
-version = "1.0.3"
+version = "1.2.0"
 dependencies = [
  "dockyard-core",
  "dockyard-domain",
@@ -1009,7 +1009,7 @@ dependencies = [
 
 [[package]]
 name = "dockyard-core"
-version = "1.0.3"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "bollard",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "dockyard-domain"
-version = "1.0.3"
+version = "1.2.0"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "dockyard-mcp"
-version = "1.0.3"
+version = "1.2.0"
 dependencies = [
  "axum",
  "chrono",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "dockyard-mcp-stdio"
-version = "1.0.3"
+version = "1.2.0"
 dependencies = [
  "dockyard-core",
  "dockyard-mcp",
