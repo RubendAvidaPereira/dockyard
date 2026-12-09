@@ -141,6 +141,14 @@ export const HostTerminalPane = forwardRef<HostTerminalPaneHandle, HostTerminalP
       term.attachCustomKeyEventHandler((ev) => {
         if (ev.type !== 'keydown') return true
         const key = ev.key.toLowerCase()
+        if (
+          (ev.ctrlKey || ev.metaKey) &&
+          !ev.shiftKey &&
+          !ev.altKey &&
+          (ev.code === 'Backquote' || ev.key === '`')
+        ) {
+          return false
+        }
         if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && key === 'c') {
           const sel = term.getSelection()
           if (sel) {

@@ -1107,14 +1107,21 @@ export const Settings: React.FC = () => {
               Automatically check for updates
             </div>
             <div className="text-[11px] text-secondary mt-0.5">
-              Checks GitHub Releases on startup and periodically in the background.
+              Checks GitHub Releases on startup and every 30 minutes in the background.
             </div>
           </div>
           <label className="inline-flex items-center gap-2 cursor-pointer text-xs text-primary">
             <input
               type="checkbox"
               checked={autoCheckUpdates}
-              onChange={(e) => setAutoCheckUpdates(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked
+                setAutoCheckUpdates(next)
+                void window.harbor
+                  .updateSettings({ autoCheckUpdates: next })
+                  .then(() => refetchSettings())
+                  .catch(() => {})
+              }}
               className="accent-[var(--accent)] w-4 h-4"
             />
             {autoCheckUpdates ? 'Enabled' : 'Disabled'}

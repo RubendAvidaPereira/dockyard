@@ -16,6 +16,7 @@ import {
   Shield,
   ShieldCheck,
   ShieldOff,
+  TerminalSquare,
   Unlock
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
@@ -49,6 +50,9 @@ export const StatusFooter: React.FC = () => {
     setActiveNav,
     openSettingsSection,
     openContainerDetail,
+    terminalDrawerOpen,
+    toggleTerminalDrawer,
+    activeHostTerminalCount,
     addToast
   } = useAppStore()
 
@@ -664,6 +668,29 @@ export const StatusFooter: React.FC = () => {
             )}
           </>
         )}
+
+        <span className="h-3.5 w-px bg-border mx-0.5 shrink-0" aria-hidden="true" />
+
+        <button
+          type="button"
+          onClick={toggleTerminalDrawer}
+          aria-pressed={terminalDrawerOpen}
+          aria-label="Toggle Terminal"
+          title={terminalDrawerOpen ? 'Hide Terminal (Ctrl+`)' : 'Open Terminal (Ctrl+`)'}
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors ${
+            terminalDrawerOpen
+              ? 'bg-accent-soft text-accent'
+              : 'hover:bg-elevated/80 hover:text-primary'
+          }`}
+        >
+          <TerminalSquare className="w-3.5 h-3.5 shrink-0" />
+          {activeHostTerminalCount > 0 && (
+            <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
+          )}
+          {activeHostTerminalCount > 1 && (
+            <span className="font-mono text-[10px] leading-none">{activeHostTerminalCount}</span>
+          )}
+        </button>
 
         <button
           type="button"

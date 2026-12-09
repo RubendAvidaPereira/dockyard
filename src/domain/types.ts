@@ -1157,6 +1157,7 @@ export interface HarborApi {
   checkForUpdates: () => Promise<UpdateCheckResult>
   installUpdate: () => Promise<void>
   onUpdateProgress: (cb: (event: UpdateProgressEvent) => void) => () => void
+  onUpdateCheckResult: (cb: (result: UpdateCheckResult) => void) => () => void
 
   // External CLI & Host Explorer
   openExternalTerminal: (req: ExternalTerminalRequest) => Promise<CliCommandInfo>

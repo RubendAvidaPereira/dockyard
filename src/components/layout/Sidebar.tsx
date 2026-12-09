@@ -24,8 +24,15 @@ import {
 } from '@/hooks/useDockerQueries'
 
 export const Sidebar: React.FC = () => {
-  const { activeNav, setActiveNav, sidebarCollapsed, toggleSidebar, activeHostTerminalCount } =
-    useAppStore()
+  const {
+    activeNav,
+    setActiveNav,
+    sidebarCollapsed,
+    toggleSidebar,
+    activeHostTerminalCount,
+    terminalDrawerOpen,
+    toggleTerminalDrawer
+  } = useAppStore()
   const { data: engineStatus } = useEngineStatus()
   const connected = engineStatus?.connected ?? false
 
@@ -119,11 +126,12 @@ export const Sidebar: React.FC = () => {
     >
       <nav className="p-2 space-y-1">
         {items.map((item) => {
-          const active = activeNav === item.id
+          const isTerminal = item.id === 'terminal'
+          const active = isTerminal ? terminalDrawerOpen : activeNav === item.id
           return (
             <button
               key={item.id}
-              onClick={() => setActiveNav(item.id)}
+              onClick={() => (isTerminal ? toggleTerminalDrawer() : setActiveNav(item.id))}
               title={sidebarCollapsed ? item.label : undefined}
               data-tooltip-placement="right"
               className={`dockyard-nav-item w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-sm transition-colors ${

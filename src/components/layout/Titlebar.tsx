@@ -47,7 +47,8 @@ export const Titlebar: React.FC = () => {
     setThemeStyle,
     setThemeColor,
     setCommandPaletteOpen,
-    openHostTerminal,
+    terminalDrawerOpen,
+    toggleTerminalDrawer,
     setActiveNav,
     activeHostTerminalCount,
     addToast
@@ -414,14 +415,14 @@ export const Titlebar: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => openHostTerminal()}
+          onClick={() => toggleTerminalDrawer()}
           className={`relative p-1.5 mr-1 rounded-md transition-colors ${
-            activeNav === 'terminal'
+            terminalDrawerOpen
               ? 'bg-accent-soft text-accent'
               : 'hover:bg-elevated text-secondary hover:text-primary'
           }`}
-          title="Open Host PC Terminal (Windows / WSL / Linux)"
-          aria-label="Open Host Terminal"
+          title="Toggle Host Terminal (Ctrl+`)"
+          aria-label="Toggle Host Terminal"
         >
           <TerminalSquare className="w-3.5 h-3.5" />
           {activeHostTerminalCount > 0 && (
