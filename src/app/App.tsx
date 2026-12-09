@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { listen } from '@tauri-apps/api/event'
 import { queryClient } from './queryClient'
@@ -20,6 +20,7 @@ import { UpdateModal } from '@/components/layout/UpdateModal'
 import { EngineUpdateModal } from '@/components/layout/EngineUpdateModal'
 import { McpApprovalModal } from '@/components/layout/McpApprovalModal'
 import { OfflineState } from '@/components/layout/OfflineState'
+import { TerminalDrawer } from '@/components/layout/TerminalDrawer'
 import { buildClientTargetKey } from '@/domain/engineUpdater'
 import { useAutoUpdateCheck } from '@/hooks/useAppUpdater'
 import { useAutoEngineUpdateCheck } from '@/hooks/useEngineUpdater'
@@ -34,7 +35,6 @@ import { VolumeDetail } from '@/features/volumes/detail'
 import { Networks } from '@/features/networks/NetworksPage'
 import { Settings } from '@/features/settings/SettingsPage'
 import { HostsPage } from '@/features/hosts/HostsPage'
-import { HostTerminalPage } from '@/features/terminal/HostTerminalPage'
 
 const HarborShell: React.FC = () => {
   const {
@@ -44,6 +44,8 @@ const HarborShell: React.FC = () => {
     theme,
     themeStyle,
     themeColor,
+    terminalDrawerOpen,
+    terminalDrawerMaximized,
     setTheme,
     setResolvedTheme,
     setThemeStyle,
@@ -51,13 +53,30 @@ const HarborShell: React.FC = () => {
   } = useAppStore()
   const { data: settings } = useSettings()
   const { data: engineStatus, refetch: refetchEngine } = useEngineStatus()
-  const [hasOpenedTerminal, setHasOpenedTerminal] = useState(activeNav === 'terminal')
+  const [hasOpenedTerminal, setHasOpenedTerminal] = useState(terminalDrawerOpen)
+  const workspaceColumnRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (activeNav === 'terminal') {
+    if (terminalDrawerOpen) {
       setHasOpenedTerminal(true)
     }
-  }, [activeNav])
+  }, [terminalDrawerOpen])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.code === 'Backquote' || e.key === '`')
+      ) {
+        e.preventDefault()
+        useAppStore.getState().toggleTerminalDrawer()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   useDockerEventsSubscription()
   useAutoUpdateCheck(settings?.autoCheckUpdates ?? true)
@@ -76,7 +95,11 @@ const HarborShell: React.FC = () => {
       try {
         const unlistenNav = await listen<NavSection>(TAURI_EVENTS.WINDOW_NAVIGATE, (event) => {
           if (!disposed && event.payload) {
-            useAppStore.getState().setActiveNav(event.payload)
+            if (event.payload === 'terminal') {
+              useAppStore.getState().openHostTerminal()
+            } else {
+              useAppStore.getState().setActiveNav(event.payload)
+            }
           }
         })
         if (disposed) unlistenNav()
@@ -139,9 +162,6 @@ const HarborShell: React.FC = () => {
   const connected = engineStatus?.connected ?? false
 
   const renderContent = (): React.ReactNode => {
-    if (activeNav === 'terminal') {
-      return null
-    }
     if (activeNav === 'hosts') {
       return <HostsPage />
     }
@@ -182,22 +202,20 @@ const HarborShell: React.FC = () => {
       <Titlebar />
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar />
-        <div className="flex-1 min-w-0 bg-base relative overflow-hidden">
-          {hasOpenedTerminal && (
-            <div
-              aria-hidden={activeNav !== 'terminal'}
-              className={
-                activeNav === 'terminal'
-                  ? 'absolute inset-0 flex flex-col overflow-hidden z-10'
-                  : 'absolute inset-0 flex flex-col overflow-hidden invisible pointer-events-none opacity-0 -z-10'
-              }
-            >
-              <HostTerminalPage isVisible={activeNav === 'terminal'} />
-            </div>
-          )}
-          <main className={activeNav === 'terminal' ? 'hidden' : 'h-full overflow-y-auto dockyard-main-canvas'}>
+        <div
+          ref={workspaceColumnRef}
+          className="flex-1 min-w-0 bg-base flex flex-col relative overflow-hidden"
+        >
+          <main
+            className={
+              terminalDrawerOpen && terminalDrawerMaximized
+                ? 'hidden'
+                : 'flex-1 min-h-0 overflow-y-auto dockyard-main-canvas'
+            }
+          >
             {renderContent()}
           </main>
+          {hasOpenedTerminal && <TerminalDrawer containerRef={workspaceColumnRef} />}
         </div>
       </div>
       <StatusFooter />

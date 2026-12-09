@@ -213,8 +213,8 @@ pub fn setup_app(
     });
 
     // Connect Docker Engine & start MCP HTTP server in background
-    let state_boot = app_state;
-    let app_boot = handle;
+    let state_boot = app_state.clone();
+    let app_boot = handle.clone();
     tauri::async_runtime::spawn(async move {
         let (_, mcp_res) = tokio::join!(
             state_boot.docker.connect(settings.connection),
@@ -225,6 +225,8 @@ pub fn setup_app(
         }
         refresh_tray_menu(&app_boot, &state_boot).await;
     });
+
+    crate::commands::updater::spawn_periodic_update_checker(handle, app_state.is_quitting);
 
     Ok(())
 }

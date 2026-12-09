@@ -1,8 +1,112 @@
 import { useCallback, useEffect } from 'react'
+import type { UpdateCheckResult } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 
-const AUTO_CHECK_DELAY_MS = 4000
-const AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
+export const AUTO_CHECK_DELAY_MS = 4000
+export const AUTO_CHECK_INTERVAL_MS = 30 * 60 * 1000
+export const AUTO_CHECK_POLL_TICK_MS = 60 * 1000
+export const AUTO_CHECK_ERROR_RETRY_MS = 2 * 60 * 1000
+
+let lastSilentAttemptAtMs = 0
+
+export function resetUpdaterCheckAttemptState(): void {
+  lastSilentAttemptAtMs = 0
+}
+
+export function shouldRunPeriodicUpdateCheck(
+  nowMs: number,
+  lastCheckedAtMs: number | null,
+  intervalMs: number = AUTO_CHECK_INTERVAL_MS
+): boolean {
+  if (lastCheckedAtMs === null) return true
+  return nowMs - lastCheckedAtMs >= intervalMs
+}
+
+export async function runUpdateCheck(opts?: { silent?: boolean }): Promise<UpdateCheckResult | null> {
+  const store = useAppStore.getState()
+  const currentStatus = store.updateStatus
+  if (
+    currentStatus === 'checking' ||
+    currentStatus === 'downloading' ||
+    currentStatus === 'installing'
+  ) {
+    return null
+  }
+
+  if (opts?.silent) {
+    lastSilentAttemptAtMs = Date.now()
+  }
+
+  store.setUpdateState({ updateStatus: 'checking', updateError: null })
+  const cmdId = !opts?.silent
+    ? store.startCommand('Checking for Dockyard updates...')
+    : null
+
+  try {
+    const result = await window.harbor.checkForUpdates()
+    const latestStore = useAppStore.getState()
+    if (cmdId) {
+      latestStore.finishCommand(cmdId, {
+        ok: true,
+        label:
+          result.available && result.version
+            ? `Update available: v${result.version}`
+            : 'Dockyard is up to date'
+      })
+    }
+    latestStore.setUpdateState({
+      updateStatus: result.available ? 'available' : 'up-to-date',
+      updateInfo: result,
+      updateError: result.error ?? null,
+      lastUpdateCheckedAt: Date.now()
+    })
+
+    if (!opts?.silent) {
+      if (result.available && result.version) {
+        latestStore.addToast({
+          title: `Update available: v${result.version}`,
+          description: `Current version is v${result.currentVersion}. Click "Update Available" in the titlebar to view details.`,
+          variant: 'info'
+        })
+      } else {
+        latestStore.addToast({
+          title: 'Dockyard is up to date',
+          description: `Running latest version v${result.currentVersion}`,
+          variant: 'success'
+        })
+      }
+    }
+    return result
+  } catch (err) {
+    const latestStore = useAppStore.getState()
+    if (cmdId) {
+      latestStore.finishCommand(cmdId, {
+        ok: false,
+        label: 'Update check failed'
+      })
+    }
+    const message = err instanceof Error ? err.message : String(err)
+    if (opts?.silent) {
+      const keepAvailable = Boolean(latestStore.updateInfo?.available)
+      latestStore.setUpdateState({
+        updateStatus: keepAvailable ? 'available' : 'error',
+        updateError: message
+      })
+    } else {
+      latestStore.setUpdateState({
+        updateStatus: 'error',
+        updateError: message,
+        lastUpdateCheckedAt: Date.now()
+      })
+      latestStore.addToast({
+        title: 'Update check failed',
+        description: message,
+        variant: 'danger'
+      })
+    }
+    return null
+  }
+}
 
 export function useAppUpdater() {
   const {
@@ -18,77 +122,8 @@ export function useAppUpdater() {
   } = useAppStore()
 
   const checkForUpdates = useCallback(
-    async (opts?: { silent?: boolean }) => {
-      const currentStatus = useAppStore.getState().updateStatus
-      if (
-        currentStatus === 'checking' ||
-        currentStatus === 'downloading' ||
-        currentStatus === 'installing'
-      ) {
-        return null
-      }
-
-      setUpdateState({ updateStatus: 'checking', updateError: null })
-      const cmdId = !opts?.silent
-        ? useAppStore.getState().startCommand('Checking for Dockyard updates...')
-        : null
-      try {
-        const result = await window.harbor.checkForUpdates()
-        if (cmdId) {
-          useAppStore.getState().finishCommand(cmdId, {
-            ok: true,
-            label: result.available && result.version
-              ? `Update available: v${result.version}`
-              : 'Dockyard is up to date'
-          })
-        }
-        setUpdateState({
-          updateStatus: result.available ? 'available' : 'up-to-date',
-          updateInfo: result,
-          updateError: result.error ?? null,
-          lastUpdateCheckedAt: Date.now()
-        })
-
-        if (!opts?.silent) {
-          if (result.available && result.version) {
-            addToast({
-              title: `Update available: v${result.version}`,
-              description: `Current version is v${result.currentVersion}. Click "Update Available" in the titlebar to view details.`,
-              variant: 'info'
-            })
-          } else {
-            addToast({
-              title: 'Dockyard is up to date',
-              description: `Running latest version v${result.currentVersion}`,
-              variant: 'success'
-            })
-          }
-        }
-        return result
-      } catch (err) {
-        if (cmdId) {
-          useAppStore.getState().finishCommand(cmdId, {
-            ok: false,
-            label: 'Update check failed'
-          })
-        }
-        const message = err instanceof Error ? err.message : String(err)
-        setUpdateState({
-          updateStatus: 'error',
-          updateError: message,
-          lastUpdateCheckedAt: Date.now()
-        })
-        if (!opts?.silent) {
-          addToast({
-            title: 'Update check failed',
-            description: message,
-            variant: 'danger'
-          })
-        }
-        return null
-      }
-    },
-    [addToast, setUpdateState]
+    async (opts?: { silent?: boolean }) => runUpdateCheck(opts),
+    []
   )
 
   const installUpdate = useCallback(async () => {
@@ -149,12 +184,11 @@ export function useAppUpdater() {
 }
 
 export function useAutoUpdateCheck(enabled: boolean): void {
-  const { checkForUpdates } = useAppUpdater()
-
   useEffect(() => {
-    let unlisten: (() => void) | undefined
+    let unlistenProgress: (() => void) | undefined
+    let unlistenCheckResult: (() => void) | undefined
     try {
-      unlisten = window.harbor.onUpdateProgress((evt) => {
+      unlistenProgress = window.harbor.onUpdateProgress((evt) => {
         const store = useAppStore.getState()
         if (evt.stage === 'downloading') {
           store.setUpdateState({ updateStatus: 'downloading', updateProgress: evt })
@@ -168,27 +202,87 @@ export function useAutoUpdateCheck(enabled: boolean): void {
           })
         }
       })
+
+      unlistenCheckResult = window.harbor.onUpdateCheckResult((result) => {
+        const store = useAppStore.getState()
+        if (store.updateStatus === 'downloading' || store.updateStatus === 'installing') {
+          return
+        }
+        store.setUpdateState({
+          updateStatus: result.available ? 'available' : 'up-to-date',
+          updateInfo: result,
+          updateError: result.error ?? null,
+          lastUpdateCheckedAt: Date.now()
+        })
+      })
     } catch {
       // Ignore outside Tauri webview
     }
     return () => {
-      unlisten?.()
+      unlistenProgress?.()
+      unlistenCheckResult?.()
     }
   }, [])
 
   useEffect(() => {
     if (!enabled) return
+
+    const maybeRunSilentCheck = (forceErrorRetry = false): void => {
+      const state = useAppStore.getState()
+      const now = Date.now()
+
+      if (forceErrorRetry && state.updateStatus === 'error') {
+        void runUpdateCheck({ silent: true })
+        return
+      }
+
+      if (!shouldRunPeriodicUpdateCheck(now, state.lastUpdateCheckedAt, AUTO_CHECK_INTERVAL_MS)) {
+        return
+      }
+
+      if (
+        !forceErrorRetry &&
+        lastSilentAttemptAtMs > 0 &&
+        now - lastSilentAttemptAtMs < AUTO_CHECK_ERROR_RETRY_MS
+      ) {
+        return
+      }
+
+      void runUpdateCheck({ silent: true })
+    }
+
     const startupTimer = setTimeout(() => {
-      void checkForUpdates({ silent: true })
+      maybeRunSilentCheck(false)
     }, AUTO_CHECK_DELAY_MS)
 
     const intervalTimer = setInterval(() => {
-      void checkForUpdates({ silent: true })
-    }, AUTO_CHECK_INTERVAL_MS)
+      maybeRunSilentCheck(false)
+    }, AUTO_CHECK_POLL_TICK_MS)
+
+    const onFocus = (): void => {
+      maybeRunSilentCheck(false)
+    }
+
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') {
+        maybeRunSilentCheck(false)
+      }
+    }
+
+    const onOnline = (): void => {
+      maybeRunSilentCheck(true)
+    }
+
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('online', onOnline)
 
     return () => {
       clearTimeout(startupTimer)
       clearInterval(intervalTimer)
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('online', onOnline)
     }
-  }, [enabled, checkForUpdates])
+  }, [enabled])
 }

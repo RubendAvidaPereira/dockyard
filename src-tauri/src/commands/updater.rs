@@ -1,14 +1,39 @@
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::UpdaterExt;
 
+use dockyard_core::config::settings::load_settings;
+
 use crate::events;
+use crate::platform::window::notify_tray;
 use crate::state::AppState;
 
 const GITHUB_REPO: &str = "RubendAvidaPereira/dockyard";
+pub const AUTO_UPDATE_CHECK_INTERVAL_SECS: u64 = 30 * 60;
+const AUTO_UPDATE_POLL_TICK_SECS: u64 = 60;
+const AUTO_UPDATE_INITIAL_GRACE_SECS: u64 = 15;
+const UPDATER_CHECK_TIMEOUT_SECS: u64 = 20;
+
+static LAST_UPDATE_CHECK_MS: AtomicU64 = AtomicU64::new(0);
+static UPDATE_CHECK_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn should_run_periodic_check(now_ms: u64, last_checked_ms: u64, interval_ms: u64) -> bool {
+    if last_checked_ms == 0 {
+        return true;
+    }
+    now_ms.saturating_sub(last_checked_ms) >= interval_ms
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +150,7 @@ async fn check_github_latest_release(
         .get(&url)
         .header("User-Agent", format!("Dockyard/{current_version}"))
         .header("Accept", "application/vnd.github+json")
+        .header("Cache-Control", "no-cache")
         .send()
         .await
         .map_err(|e| format!("Failed to reach GitHub Releases: {e}"))?;
@@ -181,15 +207,31 @@ async fn check_github_latest_release(
     })
 }
 
-#[tauri::command]
-pub async fn updater_check(app: AppHandle) -> Result<UpdateCheckResult, String> {
+async fn check_for_update_inner(app: &AppHandle) -> Result<UpdateCheckResult, String> {
     let current_version = app.package_info().version.to_string();
     let install_mode = detect_install_mode();
     let configured = has_updater_pubkey(app.config());
 
     if configured && install_mode == "in-app" {
-        if let Ok(updater) = app.updater() {
-            match updater.check().await {
+        let updater_res = app
+            .updater_builder()
+            .timeout(Duration::from_secs(UPDATER_CHECK_TIMEOUT_SECS))
+            .header("Cache-Control", "no-cache")
+            .and_then(|builder| builder.build())
+            .or_else(|_| app.updater());
+
+        if let Ok(updater) = updater_res {
+            let check_res = match tokio::time::timeout(
+                Duration::from_secs(UPDATER_CHECK_TIMEOUT_SECS),
+                updater.check(),
+            )
+            .await
+            {
+                Ok(res) => res.map_err(|e| e.to_string()),
+                Err(_) => Err("Update check timed out".to_string()),
+            };
+
+            match check_res {
                 Ok(Some(update)) => {
                     let next_version = update
                         .version
@@ -224,8 +266,7 @@ pub async fn updater_check(app: AppHandle) -> Result<UpdateCheckResult, String> 
                         error: None,
                     });
                 }
-                Err(err) => {
-                    let msg = err.to_string();
+                Err(msg) => {
                     // Fall back to GitHub Releases API if latest.json isn't published yet
                     if let Ok(mut fallback) =
                         check_github_latest_release(&current_version, "manual", true).await
@@ -245,6 +286,64 @@ pub async fn updater_check(app: AppHandle) -> Result<UpdateCheckResult, String> 
         install_mode
     };
     check_github_latest_release(&current_version, fallback_mode, configured).await
+}
+
+pub async fn perform_update_check(app: &AppHandle) -> Result<UpdateCheckResult, String> {
+    let lock = UPDATE_CHECK_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
+    let _guard = lock.lock().await;
+    let res = check_for_update_inner(app).await;
+    if res.is_ok() {
+        LAST_UPDATE_CHECK_MS.store(now_unix_ms(), Ordering::SeqCst);
+    }
+    res
+}
+
+pub fn spawn_periodic_update_checker(
+    app: AppHandle,
+    is_quitting: Arc<std::sync::atomic::AtomicBool>,
+) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(AUTO_UPDATE_INITIAL_GRACE_SECS)).await;
+
+        let mut last_notified_version: Option<String> = None;
+        let interval_ms = AUTO_UPDATE_CHECK_INTERVAL_SECS * 1000;
+
+        loop {
+            if is_quitting.load(Ordering::SeqCst) {
+                break;
+            }
+
+            let auto_check = load_settings().auto_check_updates.unwrap_or(true);
+            if auto_check {
+                let now_ms = now_unix_ms();
+                let last_ms = LAST_UPDATE_CHECK_MS.load(Ordering::SeqCst);
+                if should_run_periodic_check(now_ms, last_ms, interval_ms) {
+                    if let Ok(result) = perform_update_check(&app).await {
+                        let _ = app.emit(events::UPDATER_CHECK_RESULT, result.clone());
+                        if result.available {
+                            if let Some(ver) = result.version.as_deref() {
+                                if last_notified_version.as_deref() != Some(ver) {
+                                    last_notified_version = Some(ver.to_string());
+                                    notify_tray(
+                                        &app,
+                                        "Dockyard Update Available",
+                                        &format!("Dockyard v{ver} is available to install."),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            tokio::time::sleep(Duration::from_secs(AUTO_UPDATE_POLL_TICK_SECS)).await;
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn updater_check(app: AppHandle) -> Result<UpdateCheckResult, String> {
+    perform_update_check(&app).await
 }
 
 #[tauri::command]
@@ -362,7 +461,7 @@ pub async fn updater_install(app: AppHandle, state: State<'_, AppState>) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer_version;
+    use super::{is_newer_version, should_run_periodic_check, AUTO_UPDATE_CHECK_INTERVAL_SECS};
 
     #[test]
     fn compares_semantic_versions_correctly() {
@@ -372,5 +471,27 @@ mod tests {
         assert!(!is_newer_version("1.0.0", "1.0.0"));
         assert!(!is_newer_version("1.2.0", "1.1.9"));
         assert!(!is_newer_version("1.0.0", "invalid"));
+    }
+
+    #[test]
+    fn periodic_check_interval_is_thirty_minutes() {
+        assert_eq!(AUTO_UPDATE_CHECK_INTERVAL_SECS, 30 * 60);
+        let interval_ms = AUTO_UPDATE_CHECK_INTERVAL_SECS * 1000;
+        assert!(should_run_periodic_check(1_000, 0, interval_ms));
+        assert!(!should_run_periodic_check(
+            1_000 + interval_ms - 1,
+            1_000,
+            interval_ms
+        ));
+        assert!(should_run_periodic_check(
+            1_000 + interval_ms,
+            1_000,
+            interval_ms
+        ));
+        assert!(should_run_periodic_check(
+            1_000 + interval_ms * 3,
+            1_000,
+            interval_ms
+        ));
     }
 }

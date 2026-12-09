@@ -43,6 +43,7 @@ import type {
   StackOutputChunk,
   StackSummary,
   StackUpOptions,
+  UpdateCheckResult,
   UpdateProgressEvent,
   UpdateStackRequest,
   VolumeExecStartOptions
@@ -728,6 +729,8 @@ export function createTauriHarborApi(): HarborApi {
         }
       ),
     onUpdateProgress: (cb) => subscribe<UpdateProgressEvent>(TAURI_EVENTS.UPDATER_PROGRESS, cb),
+    onUpdateCheckResult: (cb) =>
+      subscribe<UpdateCheckResult>(TAURI_EVENTS.UPDATER_CHECK_RESULT, cb),
 
     // External CLI & Host Explorer
     openExternalTerminal: (req: ExternalTerminalRequest) =>

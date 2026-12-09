@@ -15,6 +15,48 @@ export type EngineUpdateCheckStatus = 'idle' | 'checking' | 'available' | 'up-to
 
 const MAX_ENGINE_UPDATE_OUTPUT_CHARS = 64 * 1024
 export const COMMAND_RESULT_HOLD_MS = 1400
+export const DEFAULT_TERMINAL_DRAWER_HEIGHT = 300
+export const MIN_TERMINAL_DRAWER_HEIGHT = 140
+export const TERMINAL_DRAWER_COLLAPSE_THRESHOLD = 90
+export const TERMINAL_DRAWER_MIN_MAIN_HEIGHT = 100
+export const TERMINAL_DRAWER_HEIGHT_STORAGE_KEY = 'dockyard.terminalDrawerHeight'
+
+export function clampTerminalDrawerHeight(desiredHeight: number, containerHeight: number): number {
+  const normalizedDesired = Number.isFinite(desiredHeight)
+    ? desiredHeight
+    : DEFAULT_TERMINAL_DRAWER_HEIGHT
+  const maxHeight =
+    containerHeight > 0
+      ? Math.max(MIN_TERMINAL_DRAWER_HEIGHT, containerHeight - TERMINAL_DRAWER_MIN_MAIN_HEIGHT)
+      : Math.max(MIN_TERMINAL_DRAWER_HEIGHT, normalizedDesired)
+  return Math.round(Math.min(maxHeight, Math.max(MIN_TERMINAL_DRAWER_HEIGHT, normalizedDesired)))
+}
+
+function loadPersistedTerminalDrawerHeight(): number {
+  try {
+    const raw = typeof window !== 'undefined'
+      ? window.localStorage?.getItem(TERMINAL_DRAWER_HEIGHT_STORAGE_KEY)
+      : null
+    if (!raw) return DEFAULT_TERMINAL_DRAWER_HEIGHT
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed) || parsed < MIN_TERMINAL_DRAWER_HEIGHT) {
+      return DEFAULT_TERMINAL_DRAWER_HEIGHT
+    }
+    return Math.round(parsed)
+  } catch {
+    return DEFAULT_TERMINAL_DRAWER_HEIGHT
+  }
+}
+
+function savePersistedTerminalDrawerHeight(height: number): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(TERMINAL_DRAWER_HEIGHT_STORAGE_KEY, String(Math.round(height)))
+    }
+  } catch {
+    // Ignore storage errors outside browser context
+  }
+}
 
 let commandResultTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -86,6 +128,9 @@ interface AppState {
   pendingHostTerminalProfileId: string | null
   pendingHostTerminalCommand: string | null
   activeHostTerminalCount: number
+  terminalDrawerOpen: boolean
+  terminalDrawerHeight: number
+  terminalDrawerMaximized: boolean
   updateStatus: UpdateStatus
   updateInfo: UpdateCheckResult | null
   updateProgress: UpdateProgressEvent | null
@@ -110,6 +155,11 @@ interface AppState {
   clearPendingHostTerminalProfile: () => void
   clearPendingHostTerminalCommand: () => void
   setActiveHostTerminalCount: (count: number) => void
+  setTerminalDrawerOpen: (open: boolean) => void
+  toggleTerminalDrawer: () => void
+  setTerminalDrawerHeight: (height: number) => void
+  setTerminalDrawerMaximized: (maximized: boolean) => void
+  toggleTerminalDrawerMaximized: () => void
   openLogs: (target?: LogsTarget) => void
   clearLogsTarget: () => void
   openContainerDetail: (id: string, tab?: ContainerDetailTab) => void
@@ -178,6 +228,9 @@ export const useAppStore = create<AppState>((set) => ({
   pendingHostTerminalProfileId: null,
   pendingHostTerminalCommand: null,
   activeHostTerminalCount: 0,
+  terminalDrawerOpen: false,
+  terminalDrawerHeight: loadPersistedTerminalDrawerHeight(),
+  terminalDrawerMaximized: false,
   updateStatus: 'idle',
   updateInfo: null,
   updateProgress: null,
@@ -212,16 +265,23 @@ export const useAppStore = create<AppState>((set) => ({
   clearSettingsSectionTarget: () => set({ settingsSectionTarget: null }),
   openHostTerminal: (profileId, command) =>
     set({
-      activeNav: 'terminal',
-      selectedContainerId: null,
-      selectedVolumeName: null,
-      settingsSectionTarget: null,
+      terminalDrawerOpen: true,
       pendingHostTerminalProfileId: profileId ?? null,
       pendingHostTerminalCommand: command ?? null
     }),
   clearPendingHostTerminalProfile: () => set({ pendingHostTerminalProfileId: null }),
   clearPendingHostTerminalCommand: () => set({ pendingHostTerminalCommand: null }),
   setActiveHostTerminalCount: (activeHostTerminalCount) => set({ activeHostTerminalCount }),
+  setTerminalDrawerOpen: (terminalDrawerOpen) => set({ terminalDrawerOpen }),
+  toggleTerminalDrawer: () => set((s) => ({ terminalDrawerOpen: !s.terminalDrawerOpen })),
+  setTerminalDrawerHeight: (height) => {
+    const clamped = Math.max(MIN_TERMINAL_DRAWER_HEIGHT, Math.round(height))
+    savePersistedTerminalDrawerHeight(clamped)
+    set({ terminalDrawerHeight: clamped })
+  },
+  setTerminalDrawerMaximized: (terminalDrawerMaximized) => set({ terminalDrawerMaximized }),
+  toggleTerminalDrawerMaximized: () =>
+    set((s) => ({ terminalDrawerMaximized: !s.terminalDrawerMaximized })),
   openLogs: (target) =>
     set({
       activeNav: 'logs',

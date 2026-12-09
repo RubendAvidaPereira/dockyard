@@ -17,6 +17,7 @@ export const TAURI_EVENTS = {
   WINDOW_NAVIGATE: 'window:navigate',
   SETTINGS_CHANGED: 'settings:changed',
   UPDATER_PROGRESS: 'updater:progress',
+  UPDATER_CHECK_RESULT: 'updater:check-result',
   MCP_APPROVAL_REQUESTED: 'mcp:approval-requested',
   MCP_APPROVAL_RESOLVED: 'mcp:approval-resolved'
 } as const

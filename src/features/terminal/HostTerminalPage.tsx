@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChevronDown,
+  ChevronUp,
   Copy,
   ExternalLink,
   FolderOpen,
@@ -60,9 +61,19 @@ function shellKindBadge(kind: HostShellKind): { label: string; variant: 'accent'
 
 export interface HostTerminalPageProps {
   isVisible: boolean
+  isDrawer?: boolean
+  isMaximized?: boolean
+  onToggleMaximize?: () => void
+  onClose?: () => void
 }
 
-export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible }) => {
+export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({
+  isVisible,
+  isDrawer = false,
+  isMaximized = false,
+  onToggleMaximize,
+  onClose
+}) => {
   const {
     resolvedTheme,
     themeStyle,
@@ -92,6 +103,7 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
   const menuRef = useRef<HTMLDivElement>(null)
   const paneRefs = useRef<Record<string, HostTerminalPaneHandle | null>>({})
   const initializedRef = useRef(false)
+  const prevVisibleRef = useRef(isVisible)
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? null,
@@ -139,6 +151,25 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
     setMenuOpen(false)
   }, [])
 
+  const pickPreferredProfile = useCallback((): HostShellProfile | undefined => {
+    // If active engine is WSL or SSH, prefer that profile; otherwise pick the default shell
+    return (
+      (engineStatus?.resolvedTarget === 'ssh' && engineStatus.sshTargetId
+        ? profiles.find((p) => p.sshTargetId === engineStatus.sshTargetId)
+        : undefined) ??
+      (engineStatus?.resolvedTarget === 'wsl' && engineStatus.wslDistro
+        ? profiles.find((p) => p.wslDistro === engineStatus.wslDistro)
+        : undefined) ??
+      profiles.find((p) => p.isDefault) ??
+      profiles[0]
+    )
+  }, [
+    engineStatus?.resolvedTarget,
+    engineStatus?.wslDistro,
+    engineStatus?.sshTargetId,
+    profiles
+  ])
+
   // Auto-open initial tab on first visit
   useEffect(() => {
     if (initializedRef.current || profiles.length === 0) return
@@ -153,27 +184,35 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
       }
     }
 
-    // If active engine is WSL or SSH, prefer that profile; otherwise pick the default shell
-    const preferred =
-      (engineStatus?.resolvedTarget === 'ssh' && engineStatus.sshTargetId
-        ? profiles.find((p) => p.sshTargetId === engineStatus.sshTargetId)
-        : undefined) ??
-      (engineStatus?.resolvedTarget === 'wsl' && engineStatus.wslDistro
-        ? profiles.find((p) => p.wslDistro === engineStatus.wslDistro)
-        : undefined) ??
-      profiles.find((p) => p.isDefault) ??
-      profiles[0]
-
+    const preferred = pickPreferredProfile()
     if (preferred) {
       openNewTab(preferred)
     }
   }, [
     profiles,
-    engineStatus?.resolvedTarget,
-    engineStatus?.wslDistro,
-    engineStatus?.sshTargetId,
     pendingHostTerminalProfileId,
     clearPendingHostTerminalProfile,
+    openNewTab,
+    pickPreferredProfile
+  ])
+
+  // Re-open default shell when drawer becomes visible again with no open tabs
+  useEffect(() => {
+    const wasVisible = prevVisibleRef.current
+    prevVisibleRef.current = isVisible
+    if (!wasVisible && isVisible && initializedRef.current && tabs.length === 0 && profiles.length > 0) {
+      if (pendingHostTerminalProfileId) return
+      const preferred = pickPreferredProfile()
+      if (preferred) {
+        openNewTab(preferred)
+      }
+    }
+  }, [
+    isVisible,
+    tabs.length,
+    profiles.length,
+    pendingHostTerminalProfileId,
+    pickPreferredProfile,
     openNewTab
   ])
 
@@ -278,8 +317,14 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
     return [...common, 'uname -a']
   }, [activeTab])
 
+  const openMenuUpward = isDrawer && !isMaximized
+
   const renderProfileMenu = (): React.ReactNode => (
-    <div className="absolute right-0 mt-1.5 w-72 rounded-xl bg-surface border border-border shadow-xl py-1.5 z-50">
+    <div
+      className={`absolute right-0 w-72 max-h-72 overflow-y-auto rounded-xl bg-surface border border-border shadow-xl py-1.5 z-50 ${
+        openMenuUpward ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+      }`}
+    >
       <div className="px-3 py-1 flex items-center justify-between">
         <span className="text-[11px] font-medium uppercase tracking-wider text-secondary">
           Launch Host Shell
@@ -399,7 +444,11 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
   return (
     <div className="flex flex-col h-full bg-base">
       {/* Top Tab Strip */}
-      <div className="px-3 py-1.5 bg-sidebar border-b border-border flex items-center justify-between gap-2">
+      <div
+        className={`${
+          isDrawer ? 'px-2.5 py-1' : 'px-3 py-1.5'
+        } bg-sidebar border-b border-border flex items-center justify-between gap-2`}
+      >
         <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto">
           {tabs.map((tab) => {
             const active = tab.id === activeTabId
@@ -416,7 +465,9 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
                     setActiveTabId(tab.id)
                   }
                 }}
-                className={`group flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs cursor-pointer border transition-colors shrink-0 ${
+                className={`group flex items-center gap-2 ${
+                  isDrawer ? 'px-2 py-1' : 'px-2.5 py-1.5'
+                } rounded-lg text-xs cursor-pointer border transition-colors shrink-0 ${
                   active
                     ? 'bg-surface border-border text-primary font-medium shadow-sm'
                     : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-elevated/60'
@@ -456,29 +507,63 @@ export const HostTerminalPage: React.FC<HostTerminalPageProps> = ({ isVisible })
           )}
         </div>
 
-        <div className="relative shrink-0" ref={menuRef}>
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={profiles.length === 0}
-            onClick={() => {
-              setMenuOpen((v) => !v)
-              if (!menuOpen) {
-                void refetchProfiles()
-              }
-            }}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New Shell
-            <ChevronDown className="w-3 h-3 text-secondary" />
-          </Button>
-          {menuOpen && renderProfileMenu()}
+        <div className="flex items-center gap-1 shrink-0">
+          <div className="relative shrink-0" ref={menuRef}>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={profiles.length === 0}
+              onClick={() => {
+                setMenuOpen((v) => !v)
+                if (!menuOpen) {
+                  void refetchProfiles()
+                }
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Shell
+              <ChevronDown className="w-3 h-3 text-secondary" />
+            </Button>
+            {menuOpen && renderProfileMenu()}
+          </div>
+
+          {isDrawer && onToggleMaximize && (
+            <button
+              type="button"
+              onClick={onToggleMaximize}
+              title={isMaximized ? 'Restore terminal height' : 'Maximize terminal panel'}
+              aria-label={isMaximized ? 'Restore terminal height' : 'Maximize terminal panel'}
+              className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-elevated transition-colors"
+            >
+              {isMaximized ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronUp className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
+          {isDrawer && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Hide terminal panel (Ctrl+`)"
+              aria-label="Hide terminal panel"
+              className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-elevated transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
       {/* Active Tab Toolbar */}
       {activeTab && (
-        <div className="px-4 py-2 bg-sidebar/50 border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div
+          className={`${
+            isDrawer ? 'px-3 py-1.5' : 'px-4 py-2'
+          } bg-sidebar/50 border-b border-border flex flex-wrap items-center justify-between gap-2 text-xs`}
+        >
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <Badge variant={shellKindBadge(activeTab.profile.kind).variant}>
               {shellKindBadge(activeTab.profile.kind).label}
