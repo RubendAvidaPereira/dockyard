@@ -110,14 +110,283 @@ function updateJsonVersion(filePath, mutator) {
   writeFileSync(filePath, serialized, 'utf8')
 }
 
+function stripTomlComment(line) {
+  let inDoubleQuote = false
+  let inSingleQuote = false
+  let escaped = false
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === '\\' && inDoubleQuote) {
+      escaped = true
+      continue
+    }
+    if (ch === '"' && !inSingleQuote) {
+      inDoubleQuote = !inDoubleQuote
+      continue
+    }
+    if (ch === "'" && !inDoubleQuote) {
+      inSingleQuote = !inSingleQuote
+      continue
+    }
+    if (ch === '#' && !inDoubleQuote && !inSingleQuote) {
+      return line.slice(0, i)
+    }
+  }
+  return line
+}
+
+function extractTomlSection(raw, sectionName) {
+  const lines = raw.split(/\r?\n/)
+  const collected = []
+  let inSection = false
+
+  for (const line of lines) {
+    const trimmed = stripTomlComment(line).trim()
+    const headerMatch = /^\[([^\]]+)\]$/.exec(trimmed)
+    if (headerMatch && !trimmed.startsWith('[[')) {
+      if (headerMatch[1].trim() === sectionName) {
+        inSection = true
+        continue
+      }
+      if (inSection) {
+        break
+      }
+    } else if (inSection && /^\[\[/.test(trimmed)) {
+      break
+    } else if (inSection) {
+      collected.push(line)
+    }
+  }
+
+  return inSection ? collected.join('\n') : null
+}
+
+function parseWorkspaceMembers(cargoTomlRaw) {
+  const section = extractTomlSection(cargoTomlRaw, 'workspace')
+  if (section === null) return []
+
+  const lines = section.split(/\r?\n/)
+  let collecting = false
+  let arrayText = ''
+
+  for (const line of lines) {
+    const cleaned = stripTomlComment(line)
+    if (!collecting) {
+      const match = /^\s*members\s*=\s*(.*)$/.exec(cleaned)
+      if (!match) continue
+      const rest = match[1].trim()
+      if (!rest.startsWith('[')) continue
+      collecting = true
+      arrayText += rest
+      if (rest.includes(']')) break
+    } else {
+      arrayText += `\n${cleaned}`
+      if (cleaned.includes(']')) break
+    }
+  }
+
+  if (!arrayText) return []
+  const closeIdx = arrayText.indexOf(']')
+  const inner = closeIdx >= 0 ? arrayText.slice(1, closeIdx) : arrayText.slice(1)
+  const members = []
+  const strRe = /"([^"]+)"|'([^']+)'/g
+  let m
+  while ((m = strRe.exec(inner)) !== null) {
+    members.push(m[1] ?? m[2])
+  }
+  return members
+}
+
+function readWorkspaceCargoVersion(cargoTomlRaw) {
+  const section = extractTomlSection(cargoTomlRaw, 'workspace.package')
+  if (section === null) return null
+
+  for (const line of section.split(/\r?\n/)) {
+    const cleaned = stripTomlComment(line).trim()
+    const match = /^version\s*=\s*"([^"]+)"$/.exec(cleaned)
+    if (match) return match[1]
+  }
+  return null
+}
+
+function readCargoPackageInfo(cargoTomlRaw) {
+  const section = extractTomlSection(cargoTomlRaw, 'package')
+  if (section === null) {
+    return { name: null, version: null, usesWorkspaceVersion: false }
+  }
+
+  let name = null
+  let version = null
+  let usesWorkspaceVersion = false
+
+  for (const line of section.split(/\r?\n/)) {
+    const cleaned = stripTomlComment(line).trim()
+    if (!cleaned) continue
+
+    const nameMatch = /^name\s*=\s*"([^"]+)"$/.exec(cleaned)
+    if (nameMatch) {
+      name = nameMatch[1]
+      continue
+    }
+
+    if (
+      /^version\.workspace\s*=\s*true$/.test(cleaned) ||
+      /^version\s*=\s*\{\s*workspace\s*=\s*true\s*\}$/.test(cleaned)
+    ) {
+      usesWorkspaceVersion = true
+      continue
+    }
+
+    const versionMatch = /^version\s*=\s*"([^"]+)"$/.exec(cleaned)
+    if (versionMatch) {
+      version = versionMatch[1]
+    }
+  }
+
+  return { name, version, usesWorkspaceVersion }
+}
+
 function updateWorkspaceCargoVersion(filePath, nextVersion) {
   const raw = readFileSync(filePath, 'utf8')
-  const sectionPattern = /(\[workspace\.package\][\s\S]*?\r?\nversion\s*=\s*")([^"]+)(")/
-  if (!sectionPattern.test(raw)) {
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n'
+  const lines = raw.split(/\r?\n/)
+  let inSection = false
+  let updated = false
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = stripTomlComment(lines[i]).trim()
+    const headerMatch = /^\[([^\]]+)\]$/.exec(trimmed)
+    if (headerMatch && !trimmed.startsWith('[[')) {
+      if (headerMatch[1].trim() === 'workspace.package') {
+        inSection = true
+        continue
+      }
+      if (inSection) {
+        break
+      }
+    } else if (inSection && /^\[\[/.test(trimmed)) {
+      break
+    } else if (inSection) {
+      const versionMatch = /^(\s*version\s*=\s*")([^"]+)(".*)$/.exec(lines[i])
+      if (versionMatch) {
+        lines[i] = `${versionMatch[1]}${nextVersion}${versionMatch[3]}`
+        updated = true
+        break
+      }
+    }
+  }
+
+  if (!updated) {
     throw new Error(`Could not locate [workspace.package] version in ${filePath}`)
   }
-  const updated = raw.replace(sectionPattern, `$1${nextVersion}$3`)
-  writeFileSync(filePath, updated, 'utf8')
+  writeFileSync(filePath, lines.join(eol), 'utf8')
+}
+
+function parseCargoLockWorkspacePackages(lockRaw) {
+  const packages = new Map()
+  const lines = lockRaw.split(/\r?\n/)
+  let inPackage = false
+  let currentName = null
+  let currentVersion = null
+  let hasSource = false
+
+  const flush = () => {
+    if (inPackage && currentName && !hasSource) {
+      packages.set(currentName, currentVersion)
+    }
+    currentName = null
+    currentVersion = null
+    hasSource = false
+  }
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (trimmed === '[[package]]') {
+      flush()
+      inPackage = true
+      continue
+    }
+    if (!inPackage) continue
+
+    const nameMatch = /^name\s*=\s*"([^"]+)"$/.exec(trimmed)
+    if (nameMatch) {
+      currentName = nameMatch[1]
+      continue
+    }
+    const versionMatch = /^version\s*=\s*"([^"]+)"$/.exec(trimmed)
+    if (versionMatch) {
+      currentVersion = versionMatch[1]
+      continue
+    }
+    if (/^source\s*=/.test(trimmed)) {
+      hasSource = true
+    }
+  }
+  flush()
+
+  return packages
+}
+
+function updateCargoLockWorkspaceVersions(filePath, crateNames, nextVersion) {
+  const raw = readFileSync(filePath, 'utf8')
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n'
+  const lines = raw.split(/\r?\n/)
+  const crateSet = new Set(crateNames)
+
+  let blockStart = -1
+  const flushBlock = (endIdx) => {
+    if (blockStart < 0) return
+    let pkgName = null
+    let hasSource = false
+    let versionLineIdx = -1
+    for (let i = blockStart + 1; i < endIdx; i += 1) {
+      const trimmed = lines[i].trim()
+      const nameMatch = /^name\s*=\s*"([^"]+)"$/.exec(trimmed)
+      if (nameMatch) pkgName = nameMatch[1]
+      if (/^source\s*=/.test(trimmed)) hasSource = true
+      if (/^version\s*=\s*"[^"]+"$/.test(trimmed)) versionLineIdx = i
+    }
+    if (pkgName && crateSet.has(pkgName) && !hasSource && versionLineIdx >= 0) {
+      lines[versionLineIdx] = lines[versionLineIdx].replace(
+        /^(\s*version\s*=\s*")([^"]+)(".*)$/,
+        `$1${nextVersion}$3`
+      )
+    }
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].trim() === '[[package]]') {
+      flushBlock(i)
+      blockStart = i
+    }
+  }
+  flushBlock(lines.length)
+
+  writeFileSync(filePath, lines.join(eol), 'utf8')
+}
+
+function discoverWorkspaceCrateNames(rootDir) {
+  const cargoTomlPath = path.join(rootDir, 'src-tauri', 'Cargo.toml')
+  if (!existsSync(cargoTomlPath)) return []
+  const raw = readFileSync(cargoTomlPath, 'utf8')
+  const members = parseWorkspaceMembers(raw)
+  const memberPaths = members.length > 0 ? members : ['.']
+  const crateNames = []
+
+  for (const member of memberPaths) {
+    const memberCargoPath = path.join(rootDir, 'src-tauri', member, 'Cargo.toml')
+    if (!existsSync(memberCargoPath)) continue
+    const memberRaw = readFileSync(memberCargoPath, 'utf8')
+    const info = readCargoPackageInfo(memberRaw)
+    if (info.name) {
+      crateNames.push(info.name)
+    }
+  }
+  return crateNames
 }
 
 export function syncVersionFiles(rootDir, nextVersion) {
@@ -155,7 +424,188 @@ export function syncVersionFiles(rootDir, nextVersion) {
     updatedFiles.push('src-tauri/Cargo.toml')
   }
 
+  const cargoLockPath = path.join(rootDir, 'src-tauri', 'Cargo.lock')
+  if (existsSync(cargoLockPath)) {
+    const crateNames = discoverWorkspaceCrateNames(rootDir)
+    if (crateNames.length > 0) {
+      updateCargoLockWorkspaceVersions(cargoLockPath, crateNames, validated)
+      updatedFiles.push('src-tauri/Cargo.lock')
+    }
+  }
+
   return updatedFiles
+}
+
+function toPosixRepoPath(rootDir, absPath) {
+  return path.relative(rootDir, absPath).split(path.sep).join('/')
+}
+
+export function verifyVersionFiles(rootDir, expectedVersion) {
+  const expected = formatSemver(parseSemver(expectedVersion))
+  const checks = []
+
+  const pushCheck = (file, field, actual, ok, message) => {
+    const entry = { file, field, expected, actual, ok }
+    if (message !== undefined) entry.message = message
+    checks.push(entry)
+  }
+
+  // 1. package.json
+  const packageJsonRel = 'package.json'
+  const packageJsonPath = path.join(rootDir, packageJsonRel)
+  if (!existsSync(packageJsonPath)) {
+    pushCheck(packageJsonRel, 'version', null, false, 'File not found')
+  } else {
+    try {
+      const pkg = JSON.parse(readFileSync(packageJsonPath, 'utf8'))
+      const actual = typeof pkg?.version === 'string' ? pkg.version : null
+      pushCheck(
+        packageJsonRel,
+        'version',
+        actual,
+        actual === expected,
+        actual === null ? 'Missing string version field' : undefined
+      )
+    } catch (err) {
+      pushCheck(packageJsonRel, 'version', null, false, `Invalid JSON: ${err.message}`)
+    }
+  }
+
+  // 2. package-lock.json
+  const lockJsonRel = 'package-lock.json'
+  const lockJsonPath = path.join(rootDir, lockJsonRel)
+  if (!existsSync(lockJsonPath)) {
+    pushCheck(lockJsonRel, 'version', null, false, 'File not found')
+  } else {
+    try {
+      const lock = JSON.parse(readFileSync(lockJsonPath, 'utf8'))
+      const topVersion = typeof lock?.version === 'string' ? lock.version : null
+      pushCheck(
+        lockJsonRel,
+        'version',
+        topVersion,
+        topVersion === expected,
+        topVersion === null ? 'Missing string version field' : undefined
+      )
+      const rootPkgVersion =
+        typeof lock?.packages?.['']?.version === 'string' ? lock.packages[''].version : null
+      pushCheck(
+        lockJsonRel,
+        'packages[""].version',
+        rootPkgVersion,
+        rootPkgVersion === expected,
+        rootPkgVersion === null ? 'Missing packages[""].version field' : undefined
+      )
+    } catch (err) {
+      pushCheck(lockJsonRel, 'version', null, false, `Invalid JSON: ${err.message}`)
+    }
+  }
+
+  // 3. src-tauri/tauri.conf.json
+  const tauriConfRel = 'src-tauri/tauri.conf.json'
+  const tauriConfPath = path.join(rootDir, 'src-tauri', 'tauri.conf.json')
+  if (!existsSync(tauriConfPath)) {
+    pushCheck(tauriConfRel, 'version', null, false, 'File not found')
+  } else {
+    try {
+      const conf = JSON.parse(readFileSync(tauriConfPath, 'utf8'))
+      const actual = typeof conf?.version === 'string' ? conf.version : null
+      pushCheck(
+        tauriConfRel,
+        'version',
+        actual,
+        actual === expected,
+        actual === null ? 'Missing string version field' : undefined
+      )
+    } catch (err) {
+      pushCheck(tauriConfRel, 'version', null, false, `Invalid JSON: ${err.message}`)
+    }
+  }
+
+  // 4. src-tauri/Cargo.toml & workspace members
+  const cargoTomlRel = 'src-tauri/Cargo.toml'
+  const cargoTomlPath = path.join(rootDir, 'src-tauri', 'Cargo.toml')
+  const discoveredCrateNames = []
+
+  if (!existsSync(cargoTomlPath)) {
+    pushCheck(cargoTomlRel, '[workspace.package].version', null, false, 'File not found')
+  } else {
+    const cargoRaw = readFileSync(cargoTomlPath, 'utf8')
+    const workspaceVersion = readWorkspaceCargoVersion(cargoRaw)
+    pushCheck(
+      cargoTomlRel,
+      '[workspace.package].version',
+      workspaceVersion,
+      workspaceVersion === expected,
+      workspaceVersion === null ? 'Missing [workspace.package].version' : undefined
+    )
+
+    const members = parseWorkspaceMembers(cargoRaw)
+    const memberPaths = members.length > 0 ? members : ['.']
+
+    for (const member of memberPaths) {
+      const memberCargoPath = path.join(rootDir, 'src-tauri', member, 'Cargo.toml')
+      const memberRel = toPosixRepoPath(rootDir, memberCargoPath)
+      if (!existsSync(memberCargoPath)) {
+        pushCheck(memberRel, '[package].version', null, false, 'File not found')
+        continue
+      }
+      const memberRaw = readFileSync(memberCargoPath, 'utf8')
+      const info = readCargoPackageInfo(memberRaw)
+      if (info.name) {
+        discoveredCrateNames.push(info.name)
+      }
+      if (info.usesWorkspaceVersion) {
+        pushCheck(
+          memberRel,
+          '[package].version.workspace',
+          workspaceVersion,
+          workspaceVersion === expected,
+          workspaceVersion === null ? 'Inherits missing [workspace.package].version' : undefined
+        )
+      } else if (info.version !== null) {
+        pushCheck(memberRel, '[package].version', info.version, info.version === expected)
+      } else {
+        pushCheck(memberRel, '[package].version', null, false, 'Missing version in [package]')
+      }
+    }
+  }
+
+  // 5. src-tauri/Cargo.lock
+  const cargoLockRel = 'src-tauri/Cargo.lock'
+  const cargoLockPath = path.join(rootDir, 'src-tauri', 'Cargo.lock')
+  if (!existsSync(cargoLockPath)) {
+    pushCheck(cargoLockRel, 'workspace packages', null, false, 'File not found')
+  } else {
+    const lockRaw = readFileSync(cargoLockPath, 'utf8')
+    const lockPackages = parseCargoLockWorkspacePackages(lockRaw)
+    if (discoveredCrateNames.length === 0) {
+      pushCheck(
+        cargoLockRel,
+        'workspace packages',
+        null,
+        false,
+        'No workspace crate names discovered from src-tauri/Cargo.toml'
+      )
+    } else {
+      for (const crateName of discoveredCrateNames) {
+        const lockVersion = lockPackages.get(crateName) ?? null
+        pushCheck(
+          cargoLockRel,
+          `package "${crateName}".version`,
+          lockVersion,
+          lockVersion === expected,
+          lockVersion === null ? `Workspace package "${crateName}" not found in Cargo.lock` : undefined
+        )
+      }
+    }
+  }
+
+  return {
+    ok: checks.every((c) => c.ok),
+    expectedVersion: expected,
+    checks
+  }
 }
 
 function runGit(rootDir, args) {
@@ -191,6 +641,7 @@ function parseArgs(argv) {
     bump: 'auto',
     version: '',
     dryRun: false,
+    check: false,
     githubOutput: false,
     rootDir: process.cwd()
   }
@@ -205,6 +656,8 @@ function parseArgs(argv) {
       opts.rootDir = path.resolve(argv[++i])
     } else if (arg === '--dry-run') {
       opts.dryRun = true
+    } else if (arg === '--check') {
+      opts.check = true
     } else if (arg === '--github-output') {
       opts.githubOutput = true
     } else {
@@ -214,8 +667,52 @@ function parseArgs(argv) {
   return opts
 }
 
+function runCheckMode(opts) {
+  let expectedVersion = String(opts.version ?? '').trim()
+  if (!expectedVersion) {
+    const pkg = JSON.parse(readFileSync(path.join(opts.rootDir, 'package.json'), 'utf8'))
+    expectedVersion = pkg.version
+  }
+
+  const result = verifyVersionFiles(opts.rootDir, expectedVersion)
+  for (const check of result.checks) {
+    if (check.ok) {
+      console.log(`[PASS] ${check.file} (${check.field}): ${check.actual}`)
+    } else {
+      const detail =
+        check.actual !== null
+          ? `expected ${check.expected}, found ${check.actual}`
+          : check.message ?? 'missing'
+      console.log(`[FAIL] ${check.file} (${check.field}): ${detail}`)
+      if (process.env.GITHUB_ACTIONS === 'true') {
+        const found = check.actual ?? check.message ?? 'missing'
+        console.log(
+          `::error file=${check.file}::Version mismatch in ${check.file} (${check.field}): expected ${check.expected}, found ${found}`
+        )
+      }
+    }
+  }
+
+  if (!result.ok) {
+    const failedCount = result.checks.filter((c) => !c.ok).length
+    console.error(
+      `Version check failed: ${failedCount} of ${result.checks.length} checks do not match ${result.expectedVersion}. Run "npm run version:bump -- --version ${result.expectedVersion}" to update all version files.`
+    )
+    process.exit(1)
+  }
+
+  console.log(
+    `Version check passed: all ${result.checks.length} checks match ${result.expectedVersion}.`
+  )
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2))
+  if (opts.check) {
+    runCheckMode(opts)
+    return
+  }
+
   const pkg = JSON.parse(readFileSync(path.join(opts.rootDir, 'package.json'), 'utf8'))
   const latestTag = getLatestVersionTag(opts.rootDir)
   const commits = getCommitsSinceTag(opts.rootDir, latestTag)
