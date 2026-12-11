@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import {
   Area,
   AreaChart,
@@ -12,6 +12,7 @@ import { Activity, ArrowDownUp, Cpu, HardDrive, MemoryStick, Pause, Play } from 
 import type { EngineStatsSnapshot } from '@/domain/types'
 import type { EngineTelemetryPoint } from '@/hooks/useEngineStatsHistory'
 import { formatBytes } from '@/utils/format'
+import { computeMemoryAxisScale, formatMemoryAxisTick } from '@/utils/memoryChart'
 
 interface LiveTelemetryChartsProps {
   history: EngineTelemetryPoint[]
@@ -38,6 +39,10 @@ const TelemetryTooltip: React.FC<CustomTooltipProps> = ({
 }) => {
   if (!active || !payload || payload.length === 0) return null
   const point = payload[0].payload
+  const hostMemoryPercent =
+    memTotalBytes > 0
+      ? Math.min(100, (point.memoryUsage / memTotalBytes) * 100)
+      : point.memoryHostPercent
   return (
     <div
       className="bg-surface/95 backdrop-blur-md border border-border/90 rounded-xl px-3 py-2 text-xs"
@@ -63,7 +68,7 @@ const TelemetryTooltip: React.FC<CustomTooltipProps> = ({
           </div>
           {memTotalBytes > 0 && (
             <div className="text-[11px] text-secondary pl-4">
-              {point.memoryHostPercent.toFixed(1)}% of {formatBytes(memTotalBytes)}
+              {hostMemoryPercent.toFixed(1)}% of {formatBytes(memTotalBytes)}
             </div>
           )}
         </div>
@@ -86,6 +91,14 @@ export const LiveTelemetryCharts: React.FC<LiveTelemetryChartsProps> = ({
     memTotalBytes > 0 && latest
       ? Math.min(100, (latest.totalMemoryUsage / memTotalBytes) * 100)
       : 0
+  const memoryAxis = useMemo(
+    () =>
+      computeMemoryAxisScale(
+        memTotalBytes,
+        history.map((point) => point.memoryUsage)
+      ),
+    [memTotalBytes, history]
+  )
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -249,7 +262,7 @@ export const LiveTelemetryCharts: React.FC<LiveTelemetryChartsProps> = ({
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={history} margin={{ top: 6, right: 8, left: -8, bottom: 0 }}>
+              <AreaChart data={history} margin={{ top: 6, right: 8, left: -4, bottom: 0 }}>
                 <defs>
                   <linearGradient id="memGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="var(--success)" stopOpacity={0.35} />
@@ -265,11 +278,13 @@ export const LiveTelemetryCharts: React.FC<LiveTelemetryChartsProps> = ({
                   minTickGap={24}
                 />
                 <YAxis
+                  width={56}
                   tick={{ fontSize: 10, fill: 'var(--text-secondary)' }}
                   tickLine={false}
                   axisLine={false}
-                  domain={[0, 'auto']}
-                  tickFormatter={(v: number) => `${v} MB`}
+                  domain={memoryAxis.domain}
+                  ticks={memoryAxis.ticks}
+                  tickFormatter={formatMemoryAxisTick}
                 />
                 <Tooltip
                   cursor={{ stroke: 'var(--border)', strokeDasharray: '3 3' }}
@@ -277,8 +292,8 @@ export const LiveTelemetryCharts: React.FC<LiveTelemetryChartsProps> = ({
                 />
                 <Area
                   type="monotone"
-                  dataKey="memoryMb"
-                  name="Memory (MB)"
+                  dataKey="memoryUsage"
+                  name="Memory"
                   stroke="var(--success)"
                   fill="url(#memGradient)"
                   strokeWidth={2}
