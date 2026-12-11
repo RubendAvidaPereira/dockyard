@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   prepare-release:
-    name: Validate Version Tag on Main
+    name: Validate Release Tag & Version Files
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
@@ -30,6 +30,41 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Validate version tag and verify commit is on main
+        id: validate
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag '$TAG' must match vX.Y.Z (e.g. v1.2.3)."
+            exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+
+          git fetch --force origin main --tags
+          if ! git merge-base --is-ancestor "${{ github.sha }}" origin/main; then
+            echo "::error::Tag $TAG (${{ github.sha }}) is not an ancestor of origin/main. Release tags must point to a commit on main."
+            exit 1
+          fi
+
+          PREV_TAG=$(git tag --list 'v*.*.*' --merged "$TAG" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "$TAG" | head -n 1 || true)
+
+          {
+            echo "should_release=true"
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "previous_tag=$PREV_TAG"
+            echo "sha=${{ github.sha }}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify release version files match tag
+        run: node scripts/bump-version.mjs --check --version "${{ steps.validate.outputs.version }}"
 
       - name: Wait for CI to pass on tagged commit
         shell: bash
@@ -65,33 +100,6 @@ jobs:
             fi
           fi
           echo "CI run $RUN_ID passed."
-
-      - name: Validate version tag and verify commit is on main
-        id: validate
-        shell: bash
-        run: |
-          TAG="${{ github.ref_name }}"
-          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Tag '$TAG' must match vX.Y.Z (e.g. v1.2.3)."
-            exit 1
-          fi
-          VERSION="${BASH_REMATCH[1]}"
-
-          git fetch --force origin main --tags
-          if ! git merge-base --is-ancestor "${{ github.sha }}" origin/main; then
-            echo "::error::Tag $TAG (${{ github.sha }}) is not an ancestor of origin/main. Release tags must point to a commit on main."
-            exit 1
-          fi
-
-          PREV_TAG=$(git tag --list 'v*.*.*' --merged "$TAG" --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "$TAG" | head -n 1 || true)
-
-          {
-            echo "should_release=true"
-            echo "version=$VERSION"
-            echo "tag=$TAG"
-            echo "previous_tag=$PREV_TAG"
-            echo "sha=${{ github.sha }}"
-          } >> "$GITHUB_OUTPUT"
 
   build-windows:
     name: Build Windows Installer (.msi) & Portable (.zip)
@@ -141,9 +149,6 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
-
-      - name: Sync manifest versions to release tag
-        run: node scripts/bump-version.mjs --version "${{ needs.prepare-release.outputs.version }}"
 
       - name: TypeScript typecheck & Vitest
         run: |
@@ -314,9 +319,6 @@ jobs:
 
       - name: Install npm dependencies
         run: npm ci
-
-      - name: Sync manifest versions to release tag
-        run: node scripts/bump-version.mjs --version "${{ needs.prepare-release.outputs.version }}"
 
       - name: TypeScript typecheck & Vitest
         run: |

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,7 +8,8 @@ import {
   determineBumpFromCommits,
   formatSemver,
   parseSemver,
-  syncVersionFiles
+  syncVersionFiles,
+  verifyVersionFiles
 } from '../scripts/bump-version.mjs'
 import {
   buildUpdaterManifest,
@@ -159,6 +161,271 @@ describe('syncVersionFiles', () => {
       const cargo = readFileSync(path.join(tmpRoot, 'src-tauri', 'Cargo.toml'), 'utf8')
       expect(cargo).toContain('[workspace.package]\nversion = "1.2.3"')
       expect(cargo).toContain('serde = { version = "1.0.0", features = ["derive"] }')
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('also updates workspace packages in Cargo.lock without touching registry dependencies', () => {
+    const tmpRoot = createVersionFixture('1.0.0')
+    try {
+      const updated = syncVersionFiles(tmpRoot, '2.3.4')
+      expect(updated).toEqual([
+        'package.json',
+        'package-lock.json',
+        'src-tauri/tauri.conf.json',
+        'src-tauri/Cargo.toml',
+        'src-tauri/Cargo.lock'
+      ])
+
+      const lockRaw = readFileSync(path.join(tmpRoot, 'src-tauri', 'Cargo.lock'), 'utf8')
+      expect(lockRaw).toContain('name = "dockyard"\nversion = "2.3.4"')
+      expect(lockRaw).toContain('name = "dockyard-core"\nversion = "2.3.4"')
+      expect(lockRaw).toContain(
+        'name = "serde"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"'
+      )
+
+      const verified = verifyVersionFiles(tmpRoot, '2.3.4')
+      expect(verified.ok).toBe(true)
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
+})
+
+function createVersionFixture(version = '1.2.0') {
+  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'dockyard-verify-'))
+  mkdirSync(path.join(tmpRoot, 'src-tauri', 'crates', 'dockyard-core'), { recursive: true })
+
+  writeFileSync(
+    path.join(tmpRoot, 'package.json'),
+    JSON.stringify({ name: 'dockyard', version }, null, 2)
+  )
+  writeFileSync(
+    path.join(tmpRoot, 'package-lock.json'),
+    JSON.stringify(
+      {
+        name: 'dockyard',
+        version,
+        packages: { '': { name: 'dockyard', version } }
+      },
+      null,
+      2
+    )
+  )
+  writeFileSync(
+    path.join(tmpRoot, 'src-tauri', 'tauri.conf.json'),
+    JSON.stringify({ productName: 'Dockyard', version }, null, 2)
+  )
+  writeFileSync(
+    path.join(tmpRoot, 'src-tauri', 'Cargo.toml'),
+    [
+      '[workspace]',
+      'members = [',
+      '  "crates/dockyard-core",',
+      '  "."',
+      ']',
+      '',
+      '[workspace.package]',
+      `version = "${version}"`,
+      'edition = "2021"',
+      '',
+      '[package]',
+      'name = "dockyard"',
+      'version.workspace = true',
+      '',
+      '[dependencies]',
+      'serde = { version = "1.0.0", features = ["derive"] }'
+    ].join('\n')
+  )
+  writeFileSync(
+    path.join(tmpRoot, 'src-tauri', 'crates', 'dockyard-core', 'Cargo.toml'),
+    ['[package]', 'name = "dockyard-core"', 'version.workspace = true'].join('\n')
+  )
+  writeFileSync(
+    path.join(tmpRoot, 'src-tauri', 'Cargo.lock'),
+    [
+      '[[package]]',
+      'name = "dockyard"',
+      `version = "${version}"`,
+      '',
+      '[[package]]',
+      'name = "dockyard-core"',
+      `version = "${version}"`,
+      '',
+      '[[package]]',
+      'name = "serde"',
+      'version = "1.0.0"',
+      'source = "registry+https://github.com/rust-lang/crates.io-index"'
+    ].join('\n')
+  )
+
+  return tmpRoot
+}
+
+describe('verifyVersionFiles', () => {
+  it('passes when all manifest and lockfiles match expected version (with or without v prefix)', () => {
+    const tmpRoot = createVersionFixture('1.2.0')
+    try {
+      const plain = verifyVersionFiles(tmpRoot, '1.2.0')
+      expect(plain.ok).toBe(true)
+      expect(plain.expectedVersion).toBe('1.2.0')
+      expect(plain.checks.length).toBe(9)
+      expect(plain.checks.every((c) => c.ok)).toBe(true)
+
+      const withPrefix = verifyVersionFiles(tmpRoot, 'v1.2.0')
+      expect(withPrefix.ok).toBe(true)
+      expect(withPrefix.expectedVersion).toBe('1.2.0')
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('reports every failing file and field without stopping on the first mismatch', () => {
+    const tmpRoot = createVersionFixture('1.2.0')
+    try {
+      writeFileSync(
+        path.join(tmpRoot, 'package-lock.json'),
+        JSON.stringify(
+          {
+            name: 'dockyard',
+            version: '1.2.0',
+            packages: { '': { name: 'dockyard', version: '1.1.0' } }
+          },
+          null,
+          2
+        )
+      )
+      writeFileSync(
+        path.join(tmpRoot, 'src-tauri', 'tauri.conf.json'),
+        JSON.stringify({ productName: 'Dockyard', version: '1.0.0' }, null, 2)
+      )
+      writeFileSync(
+        path.join(tmpRoot, 'src-tauri', 'crates', 'dockyard-core', 'Cargo.toml'),
+        ['[package]', 'name = "dockyard-core"', 'version = "1.0.5"'].join('\n')
+      )
+      writeFileSync(
+        path.join(tmpRoot, 'src-tauri', 'Cargo.lock'),
+        [
+          '[[package]]',
+          'name = "dockyard"',
+          'version = "1.2.0"',
+          '',
+          '[[package]]',
+          'name = "dockyard-core"',
+          'version = "1.0.5"'
+        ].join('\n')
+      )
+
+      const result = verifyVersionFiles(tmpRoot, '1.2.0')
+      expect(result.ok).toBe(false)
+      const failures = result.checks.filter((c) => !c.ok)
+      expect(failures).toEqual([
+        {
+          file: 'package-lock.json',
+          field: 'packages[""].version',
+          expected: '1.2.0',
+          actual: '1.1.0',
+          ok: false
+        },
+        {
+          file: 'src-tauri/tauri.conf.json',
+          field: 'version',
+          expected: '1.2.0',
+          actual: '1.0.0',
+          ok: false
+        },
+        {
+          file: 'src-tauri/crates/dockyard-core/Cargo.toml',
+          field: '[package].version',
+          expected: '1.2.0',
+          actual: '1.0.5',
+          ok: false
+        },
+        {
+          file: 'src-tauri/Cargo.lock',
+          field: 'package "dockyard-core".version',
+          expected: '1.2.0',
+          actual: '1.0.5',
+          ok: false
+        }
+      ])
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('reports missing required files cleanly', () => {
+    const tmpRoot = createVersionFixture('1.2.0')
+    try {
+      rmSync(path.join(tmpRoot, 'src-tauri', 'tauri.conf.json'))
+      rmSync(path.join(tmpRoot, 'src-tauri', 'Cargo.lock'))
+
+      const result = verifyVersionFiles(tmpRoot, '1.2.0')
+      expect(result.ok).toBe(false)
+      const failures = result.checks.filter((c) => !c.ok)
+      expect(failures).toEqual([
+        {
+          file: 'src-tauri/tauri.conf.json',
+          field: 'version',
+          expected: '1.2.0',
+          actual: null,
+          ok: false,
+          message: 'File not found'
+        },
+        {
+          file: 'src-tauri/Cargo.lock',
+          field: 'workspace packages',
+          expected: '1.2.0',
+          actual: null,
+          ok: false,
+          message: 'File not found'
+        }
+      ])
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('passes against the actual repository version files', () => {
+    const repoRoot = process.cwd()
+    const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
+    const result = verifyVersionFiles(repoRoot, pkg.version)
+    expect(result.ok).toBe(true)
+    expect(result.checks.length).toBeGreaterThanOrEqual(10)
+  })
+
+  it('supports CLI --check mode exiting 0 on match and 1 on mismatch', () => {
+    const tmpRoot = createVersionFixture('1.2.0')
+    const scriptPath = path.resolve('scripts/bump-version.mjs')
+    try {
+      const passOut = execFileSync(
+        process.execPath,
+        [scriptPath, '--check', '--version', 'v1.2.0', '--root', tmpRoot],
+        { encoding: 'utf8' }
+      )
+      expect(passOut).toContain('[PASS] package.json (version): 1.2.0')
+      expect(passOut).toContain('Version check passed:')
+
+      let exitStatus = 0
+      let stdout = ''
+      let stderr = ''
+      try {
+        execFileSync(
+          process.execPath,
+          [scriptPath, '--check', '--version', '9.9.9', '--root', tmpRoot],
+          { encoding: 'utf8', stdio: 'pipe' }
+        )
+      } catch (err) {
+        const execErr = err as { status?: number; stdout?: string; stderr?: string }
+        exitStatus = execErr.status ?? -1
+        stdout = String(execErr.stdout ?? '')
+        stderr = String(execErr.stderr ?? '')
+      }
+      expect(exitStatus).toBe(1)
+      expect(stdout).toContain('[FAIL] package.json (version): expected 9.9.9, found 1.2.0')
+      expect(stdout).toContain('[FAIL] src-tauri/Cargo.lock (package "dockyard".version): expected 9.9.9, found 1.2.0')
+      expect(stderr).toContain('Version check failed:')
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true })
     }

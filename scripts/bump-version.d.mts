@@ -16,4 +16,23 @@ export function computeNextVersion(opts: {
   overrideBump?: string
   explicitVersion?: string
 }): { version: string; bump: BumpKind }
+export interface VersionFileCheck {
+  file: string
+  field: string
+  expected: string
+  actual: string | null
+  ok: boolean
+  message?: string
+}
+
+export interface VersionVerificationResult {
+  ok: boolean
+  expectedVersion: string
+  checks: VersionFileCheck[]
+}
+
 export function syncVersionFiles(rootDir: string, nextVersion: string): string[]
+export function verifyVersionFiles(
+  rootDir: string,
+  expectedVersion: string
+): VersionVerificationResult

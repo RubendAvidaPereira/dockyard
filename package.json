@@ -21,7 +21,8 @@
     "package:win": "npm run package:win:msi && npm run package:win:portable",
     "package:linux:deb": "npm run prepare:sidecar && tauri build --bundles deb",
     "package:linux": "npm run package:linux:deb",
-    "version:bump": "node scripts/bump-version.mjs"
+    "version:bump": "node scripts/bump-version.mjs",
+    "version:check": "node scripts/bump-version.mjs --check"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.66.0",
