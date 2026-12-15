@@ -349,6 +349,7 @@ export const Stacks: React.FC = () => {
 
   const handleCreate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
+    const shouldLaunch = launchNow
     setSubmitting(true)
     try {
       const created = await window.harbor.createStack({
@@ -359,18 +360,21 @@ export const Stacks: React.FC = () => {
         composeFilePath: sourceType === 'file' ? composeFilePath : undefined,
         envFilePath: sourceType === 'file' && envFilePath.trim() ? envFilePath.trim() : undefined,
         autoStart,
-        launchNow
+        launchNow: false
       })
       setAddOpen(false)
-      if (launchNow) {
+      if (shouldLaunch) {
         setOpenOutputs((prev) => ({ ...prev, [created.id]: true }))
       }
       await refetch()
       addToast({
-        title: launchNow ? 'Stack added & launching' : 'Stack saved',
+        title: shouldLaunch ? 'Stack added & launching' : 'Stack saved',
         description: created.name,
         variant: 'success'
       })
+      if (shouldLaunch) {
+        void runAction(created, 'Launched', () => window.harbor.upStack(created.id))
+      }
     } catch (err) {
       addToast({
         title: 'Could not create stack',
