@@ -176,7 +176,7 @@ export function useEngineUpdater() {
   }, [addToast, queryClient])
 
   const openUpgradeInHostTerminal = useCallback(
-    (command: string, profileId?: string) => {
+    (command?: string, profileId?: string) => {
       setEngineUpdateModalOpen(false)
       openHostTerminal(profileId, command)
     },

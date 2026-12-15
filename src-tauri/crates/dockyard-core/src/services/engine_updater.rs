@@ -418,6 +418,97 @@ fn daemon_restart_shell_snippet(is_rootless: bool) -> &'static str {
     }
 }
 
+/// Generates a POSIX-`sh` APT refresh snippet that tries a normal `apt-get update` first,
+/// and if an unrelated third-party repository fails, falls back to refreshing only
+/// `download.docker.com` (or official Ubuntu/Debian) sources while preserving existing
+/// `/var/lib/apt/lists/` caches via `APT::Get::List-Cleanup="0"`.
+fn apt_resilient_update_snippet() -> &'static str {
+    "if ! apt-get update; then \
+       echo \"[dockyard] Warning: Full apt-get update failed; attempting targeted repository refresh...\"; \
+       DOCKYARD_APT_TMP=$(mktemp -d) || exit 1; \
+       : > \"$DOCKYARD_APT_TMP/empty.list\"; \
+       mkdir -p \"$DOCKYARD_APT_TMP/parts\"; \
+       for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do \
+         [ -f \"$f\" ] || continue; \
+         if grep -v \"^[[:space:]]*#\" \"$f\" 2>/dev/null | grep -qi \"download\\.docker\\.com\"; then \
+           cp -f \"$f\" \"$DOCKYARD_APT_TMP/parts/\"; \
+         fi; \
+       done; \
+       if [ -f /etc/apt/sources.list ]; then \
+         grep -i \"download\\.docker\\.com\" /etc/apt/sources.list 2>/dev/null | grep -v \"^[[:space:]]*#\" > \"$DOCKYARD_APT_TMP/parts/dockyard-docker.list\" || true; \
+         [ -s \"$DOCKYARD_APT_TMP/parts/dockyard-docker.list\" ] || rm -f \"$DOCKYARD_APT_TMP/parts/dockyard-docker.list\"; \
+       fi; \
+       if [ -z \"$(ls -A \"$DOCKYARD_APT_TMP/parts\" 2>/dev/null)\" ]; then \
+         for f in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list.d/debian.sources; do \
+           [ -f \"$f\" ] || continue; \
+           cp -f \"$f\" \"$DOCKYARD_APT_TMP/parts/\"; \
+         done; \
+         if [ -f /etc/apt/sources.list ]; then \
+           grep -E \"^[[:space:]]*deb(-src)?[[:space:]].*(archive\\.ubuntu\\.com|security\\.ubuntu\\.com|ports\\.ubuntu\\.com|deb\\.debian\\.org|security\\.debian\\.org)\" /etc/apt/sources.list 2>/dev/null > \"$DOCKYARD_APT_TMP/parts/dockyard-distro.list\" || true; \
+           [ -s \"$DOCKYARD_APT_TMP/parts/dockyard-distro.list\" ] || rm -f \"$DOCKYARD_APT_TMP/parts/dockyard-distro.list\"; \
+         fi; \
+       fi; \
+       if [ -z \"$(ls -A \"$DOCKYARD_APT_TMP/parts\" 2>/dev/null)\" ]; then \
+         rm -rf \"$DOCKYARD_APT_TMP\"; \
+         exit 100; \
+       fi; \
+       apt-get update -o Dir::Etc::sourcelist=\"$DOCKYARD_APT_TMP/empty.list\" -o Dir::Etc::sourceparts=\"$DOCKYARD_APT_TMP/parts\" -o APT::Get::List-Cleanup=\"0\"; \
+       DOCKYARD_APT_RC=$?; \
+       rm -rf \"$DOCKYARD_APT_TMP\"; \
+       [ \"$DOCKYARD_APT_RC\" -eq 0 ] || exit \"$DOCKYARD_APT_RC\"; \
+     fi"
+}
+
+pub fn format_package_upgrade_error(code: i32, uses_pkexec: bool, stderr_tail: &str) -> String {
+    if uses_pkexec && (code == 126 || code == 127) {
+        return "Administrator authentication was cancelled or pkexec is unavailable.".to_string();
+    }
+
+    let trimmed = stderr_tail.trim();
+    let base = if trimmed.is_empty() {
+        format!("Package upgrade exited with code {code}.")
+    } else {
+        format!("Package upgrade exited with code {code}: {trimmed}")
+    };
+
+    let lower = trimmed.to_ascii_lowercase();
+    let hint = if lower.contains("does not have a release file")
+        || lower.contains("404  not found")
+        || lower.contains("404 not found")
+        || lower.contains("failed to fetch")
+    {
+        Some(
+            "Hint: An APT repository on this host failed to refresh (for example a broken or mismatched third-party source in /etc/apt/sources.list or /etc/apt/sources.list.d/). Fix or disable the failing repository in the Host Terminal and retry.",
+        )
+    } else if lower.contains("no_pubkey")
+        || lower.contains("is not signed")
+        || lower.contains("signatures couldn't be verified")
+        || lower.contains("gpg error")
+    {
+        Some(
+            "Hint: An APT repository GPG signature check failed on this host. Refresh or remove the offending repository key/source in /etc/apt/sources.list.d/ and retry.",
+        )
+    } else if lower.contains("could not get lock")
+        || lower.contains("unable to lock")
+        || lower.contains("is another process using it")
+    {
+        Some(
+            "Hint: Another package manager process holds the APT/dpkg lock on this host. Wait for it to complete and retry.",
+        )
+    } else if lower.contains("dpkg was interrupted") || lower.contains("dpkg --configure -a") {
+        Some(
+            "Hint: Previous package configuration on this host was interrupted. Run 'sudo dpkg --configure -a' in the Host Terminal and retry.",
+        )
+    } else {
+        None
+    };
+
+    match hint {
+        Some(h) => format!("{base}\n{h}"),
+        None => base,
+    }
+}
+
 pub fn build_upgrade_script(
     pm: EnginePackageManager,
     packages: &[String],
@@ -443,7 +534,8 @@ pub fn build_upgrade_script(
 
     let mut inner = match pm {
         EnginePackageManager::Apt => format!(
-            "export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get install -y --only-upgrade -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" {pkg_list}"
+            "export DEBIAN_FRONTEND=noninteractive && {} && apt-get install -y --only-upgrade -o DPkg::Lock::Timeout=60 -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" {pkg_list}",
+            apt_resilient_update_snippet()
         ),
         EnginePackageManager::Dnf => format!("dnf upgrade -y {pkg_list}"),
         EnginePackageManager::Yum => format!("yum update -y {pkg_list}"),
@@ -497,19 +589,22 @@ pub fn build_docker_ce_migration_script(
         ));
     }
 
+    let apt_refresh = apt_resilient_update_snippet();
     let mut inner = format!(
         "export DEBIAN_FRONTEND=noninteractive && \
          for pkg in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do \
-           apt-get remove -y \"$pkg\" >/dev/null 2>&1 || true; \
+           apt-get remove -y -o DPkg::Lock::Timeout=60 \"$pkg\" >/dev/null 2>&1 || true; \
          done && \
-         apt-get update && \
-         apt-get install -y ca-certificates curl && \
+         if ! dpkg -s ca-certificates >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then \
+           {apt_refresh} && \
+           apt-get install -y -o DPkg::Lock::Timeout=60 ca-certificates curl; \
+         fi && \
          install -m 0755 -d /etc/apt/keyrings && \
          curl -fsSL https://download.docker.com/linux/{os_clean}/gpg -o /etc/apt/keyrings/docker.asc && \
          chmod a+r /etc/apt/keyrings/docker.asc && \
          echo \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/{os_clean} {codename_clean} stable\" > /etc/apt/sources.list.d/docker.list && \
-         apt-get update && \
-         apt-get install -y -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+         {apt_refresh} && \
+         apt-get install -y -o DPkg::Lock::Timeout=60 -o Dpkg::Options::=\"--force-confdef\" -o Dpkg::Options::=\"--force-confold\" docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
     );
 
     if include_restart {
@@ -1641,14 +1736,7 @@ impl EngineUpdateRuntime {
             Ok(exit_status) if exit_status.success() => {}
             Ok(exit_status) => {
                 let code = exit_status.code().unwrap_or(1);
-                let msg = if uses_pkexec && (code == 126 || code == 127) {
-                    "Administrator authentication was cancelled or pkexec is unavailable."
-                        .to_string()
-                } else if !stderr_tail.trim().is_empty() {
-                    format!("Package upgrade exited with code {code}: {}", stderr_tail.trim())
-                } else {
-                    format!("Package upgrade exited with code {code}.")
-                };
+                let msg = format_package_upgrade_error(code, uses_pkexec, &stderr_tail);
                 self.finish_failed(&op_id, &target_key, action, &previous_version, msg)
                     .await;
                 return;
@@ -2021,6 +2109,9 @@ PKG=docker-ce|5:27.5.1-1~debian.12~bookworm|
         let apt_script =
             build_upgrade_script(EnginePackageManager::Apt, &pkgs, true, false, false).unwrap();
         assert!(apt_script.contains("DEBIAN_FRONTEND=noninteractive"));
+        assert!(apt_script.contains("APT::Get::List-Cleanup=\"0\""));
+        assert!(apt_script.contains("DPkg::Lock::Timeout=60"));
+        assert!(apt_script.contains("download\\.docker\\.com"));
         assert!(apt_script.contains("--only-upgrade"));
         assert!(apt_script.contains("--force-confold"));
         assert!(apt_script.contains("docker-ce docker-ce-cli docker-compose-plugin"));
@@ -2051,10 +2142,50 @@ PKG=docker-ce|5:27.5.1-1~debian.12~bookworm|
         assert!(script.contains("https://download.docker.com/linux/ubuntu/gpg"));
         assert!(script.contains("ubuntu noble stable"));
         assert!(script.contains("docker-ce docker-ce-cli containerd.io"));
+        assert!(script.contains("APT::Get::List-Cleanup=\"0\""));
+        assert!(script.contains("DPkg::Lock::Timeout=60"));
 
         assert!(build_docker_ce_migration_script("fedora", "40", true, false).is_err());
         assert!(build_docker_ce_migration_script("ubuntu", "noble; id", true, false).is_err());
         assert!(build_docker_ce_migration_script("debian", "", true, false).is_err());
+    }
+
+    #[test]
+    fn formats_apt_failure_hints_accurately() {
+        let release_err = format_package_upgrade_error(
+            100,
+            false,
+            "E: The repository 'http://packages.azlux.fr/debian noble Release' does not have a Release file.",
+        );
+        assert!(release_err.contains("exited with code 100"));
+        assert!(release_err.contains("Hint: An APT repository on this host failed to refresh"));
+
+        let gpg_err = format_package_upgrade_error(
+            100,
+            false,
+            "W: GPG error: https://example.com stable InRelease: The following signatures couldn't be verified because the public key is not available: NO_PUBKEY 1234",
+        );
+        assert!(gpg_err.contains("GPG signature check failed"));
+
+        let lock_err = format_package_upgrade_error(
+            100,
+            false,
+            "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4211",
+        );
+        assert!(lock_err.contains("APT/dpkg lock"));
+
+        let dpkg_err = format_package_upgrade_error(
+            100,
+            false,
+            "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem.",
+        );
+        assert!(dpkg_err.contains("dpkg --configure -a"));
+
+        let pkexec_cancel = format_package_upgrade_error(126, true, "");
+        assert_eq!(
+            pkexec_cancel,
+            "Administrator authentication was cancelled or pkexec is unavailable."
+        );
     }
 
     #[test]

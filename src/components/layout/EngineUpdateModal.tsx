@@ -498,7 +498,7 @@ export const EngineUpdateModal: React.FC = () => {
             )}
 
             {error && (
-              <div className="rounded-xl bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger break-words">
+              <div className="rounded-xl bg-danger/10 border border-danger/30 px-3 py-2 text-xs text-danger whitespace-pre-wrap break-words">
                 {error}
               </div>
             )}
@@ -527,6 +527,24 @@ export const EngineUpdateModal: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
+                {stage === 'failed' &&
+                  checkResult.capability === 'automatic' &&
+                  checkResult.hostTerminalProfileId &&
+                  !isBusy && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        openUpgradeInHostTerminal(
+                          undefined,
+                          checkResult.hostTerminalProfileId
+                        )
+                      }
+                    >
+                      <TerminalSquare className="w-3.5 h-3.5" />
+                      Open Host Terminal
+                    </Button>
+                  )}
                 <Button
                   variant="secondary"
                   size="sm"
