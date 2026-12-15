@@ -8,6 +8,7 @@ use dockyard_core::services::host_terminal::HostTerminalRegistry;
 use dockyard_core::services::logs::MultiLogRegistry;
 use dockyard_core::services::stacks::StackRuntime;
 use dockyard_core::services::streams::StreamRegistry;
+use dockyard_core::services::tasks::TaskRegistry;
 use dockyard_core::services::volume_fs::VolumeHelperPool;
 use dockyard_domain::{StackOpStatusEvent, StackOutputChunk};
 use dockyard_mcp::http::HarborMcpHttpServer;
@@ -21,6 +22,7 @@ pub struct AppState {
     pub streams: StreamRegistry,
     pub host_terminals: HostTerminalRegistry,
     pub multi_logs: MultiLogRegistry,
+    pub tasks: TaskRegistry,
     pub mcp: HarborMcpHttpServer,
     pub is_quitting: Arc<AtomicBool>,
 }
@@ -38,6 +40,7 @@ impl AppState {
         let streams = StreamRegistry::new();
         let host_terminals = HostTerminalRegistry::new();
         let multi_logs = MultiLogRegistry::new();
+        let tasks = TaskRegistry::new();
         let mcp = HarborMcpHttpServer::new(
             docker.clone(),
             volume_pool.clone(),
@@ -53,6 +56,7 @@ impl AppState {
             streams,
             host_terminals,
             multi_logs,
+            tasks,
             mcp,
             is_quitting: Arc::new(AtomicBool::new(false)),
         };

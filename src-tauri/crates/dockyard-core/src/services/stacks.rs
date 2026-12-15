@@ -7,10 +7,11 @@ use uuid::Uuid;
 
 use crate::config::paths::get_user_data_dir;
 use crate::infrastructure::docker_client::DockerClientManager;
-use crate::infrastructure::compose_runner::run_compose_command;
+use crate::infrastructure::compose_runner::run_compose_command_cancellable;
 use crate::services::containers::{
     list_containers, restart_container, start_container, stop_container,
 };
+use crate::services::tasks::CancelToken;
 use crate::infrastructure::stacks_store::{StacksStore, StoredStack};
 use dockyard_domain::{
     ContainerState, ContainerSummary, CreateStackRequest, DeleteStackRequest, ResolvedTarget,
@@ -24,6 +25,7 @@ const MAX_OUTPUT_CHARS: usize = 64 * 1024;
 #[derive(Clone, Default)]
 pub struct StackRuntime {
     active_ops: Arc<Mutex<HashMap<String, (String, StackAction)>>>,
+    cancel_tokens: Arc<Mutex<HashMap<String, CancelToken>>>,
     output_buffers: Arc<Mutex<HashMap<String, StackOutputBuffer>>>,
     last_errors: Arc<Mutex<HashMap<String, String>>>,
     auto_launch_endpoints: Arc<Mutex<HashSet<String>>>,
@@ -42,6 +44,7 @@ impl StackRuntime {
         (
             Self {
                 active_ops: Arc::new(Mutex::new(HashMap::new())),
+                cancel_tokens: Arc::new(Mutex::new(HashMap::new())),
                 output_buffers: Arc::new(Mutex::new(HashMap::new())),
                 last_errors: Arc::new(Mutex::new(HashMap::new())),
                 auto_launch_endpoints: Arc::new(Mutex::new(HashSet::new())),
@@ -51,6 +54,16 @@ impl StackRuntime {
             output_rx,
             status_rx,
         )
+    }
+
+    pub async fn cancel_stack_op(&self, stack_id: &str) -> bool {
+        let guard = self.cancel_tokens.lock().await;
+        if let Some(token) = guard.get(stack_id) {
+            token.cancel();
+            true
+        } else {
+            false
+        }
     }
 
     pub fn subscribe_output(&self) -> Option<broadcast::Receiver<StackOutputChunk>> {
@@ -258,6 +271,7 @@ impl StackRuntime {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_compose_op(
         &self,
         mgr: &DockerClientManager,
@@ -270,16 +284,50 @@ impl StackRuntime {
         subcommand_args: Vec<String>,
         auto_launch: bool,
     ) -> Result<(), String> {
+        self.run_compose_op_with_cancel(
+            mgr,
+            stack_id,
+            stack_name,
+            compose_file_path,
+            working_dir,
+            env_file_path,
+            action,
+            subcommand_args,
+            auto_launch,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_compose_op_with_cancel(
+        &self,
+        mgr: &DockerClientManager,
+        stack_id: &str,
+        stack_name: &str,
+        compose_file_path: &str,
+        working_dir: &str,
+        env_file_path: Option<&str>,
+        action: StackAction,
+        subcommand_args: Vec<String>,
+        auto_launch: bool,
+        cancel: Option<CancelToken>,
+    ) -> Result<(), String> {
         if self.active_ops.lock().await.contains_key(stack_id) {
             return Err(format!(
                 "An operation is already in progress for stack \"{stack_name}\"."
             ));
         }
         let op_id = Uuid::new_v4().to_string();
+        let token = cancel.unwrap_or_default();
         self.active_ops
             .lock()
             .await
             .insert(stack_id.to_string(), (op_id.clone(), action));
+        self.cancel_tokens
+            .lock()
+            .await
+            .insert(stack_id.to_string(), token.clone());
         self.last_errors.lock().await.remove(stack_id);
         self.output_buffers.lock().await.insert(
             stack_id.to_string(),
@@ -312,7 +360,7 @@ impl StackRuntime {
         let stack_id_owned = stack_id.to_string();
         let op_id_owned = op_id.clone();
 
-        let res = run_compose_command(
+        let res = run_compose_command_cancellable(
             &target,
             stack_name,
             compose_file_path,
@@ -320,6 +368,7 @@ impl StackRuntime {
             env_file_path,
             &subcommand_args,
             ssh_tunnel_host.as_deref(),
+            Some(token.clone()),
             |stream, text| {
                 let chunk = StackOutputChunk {
                     stack_id: stack_id_owned.clone(),
@@ -344,7 +393,25 @@ impl StackRuntime {
         )
         .await;
 
+        self.cancel_tokens.lock().await.remove(stack_id);
         self.active_ops.lock().await.remove(stack_id);
+        if token.is_cancelled() {
+            let cancel_note = "\n[Cancelled by user]\n".to_string();
+            if let Some(ref tx) = self.output_tx {
+                let _ = tx.send(StackOutputChunk {
+                    stack_id: stack_id.to_string(),
+                    op_id: op_id.clone(),
+                    stream: "stderr".to_string(),
+                    text: cancel_note.clone(),
+                    timestamp: chrono::Utc::now().timestamp_millis(),
+                });
+            }
+            if let Some(buf) = self.output_buffers.lock().await.get_mut(stack_id) {
+                buf.text.push_str(&cancel_note);
+                buf.running = false;
+                buf.error = Some("Cancelled by user".to_string());
+            }
+        }
         match res {
             Ok(0) => {
                 if let Some(buf) = self.output_buffers.lock().await.get_mut(stack_id) {
@@ -508,6 +575,16 @@ impl StackRuntime {
         id: &str,
         opts: Option<StackUpOptions>,
     ) -> Result<(), String> {
+        self.up_stack_with_cancel(mgr, id, opts, None).await
+    }
+
+    pub async fn up_stack_with_cancel(
+        &self,
+        mgr: &DockerClientManager,
+        id: &str,
+        opts: Option<StackUpOptions>,
+        cancel: Option<CancelToken>,
+    ) -> Result<(), String> {
         let (name, cf, wd, env) = self.resolve_target(mgr, id).await?;
         let mut args = vec!["up".to_string(), "-d".to_string()];
         if opts.as_ref().and_then(|o| o.build).unwrap_or(false) {
@@ -517,7 +594,7 @@ impl StackRuntime {
             args.push("--pull".to_string());
             args.push("always".to_string());
         }
-        self.run_compose_op(
+        self.run_compose_op_with_cancel(
             mgr,
             id,
             &name,
@@ -527,6 +604,7 @@ impl StackRuntime {
             StackAction::Up,
             args,
             false,
+            cancel,
         )
         .await
     }
@@ -537,12 +615,22 @@ impl StackRuntime {
         id: &str,
         opts: Option<StackDownOptions>,
     ) -> Result<(), String> {
+        self.down_stack_with_cancel(mgr, id, opts, None).await
+    }
+
+    pub async fn down_stack_with_cancel(
+        &self,
+        mgr: &DockerClientManager,
+        id: &str,
+        opts: Option<StackDownOptions>,
+        cancel: Option<CancelToken>,
+    ) -> Result<(), String> {
         let (name, cf, wd, env) = self.resolve_target(mgr, id).await?;
         let mut args = vec!["down".to_string()];
         if opts.and_then(|o| o.remove_volumes).unwrap_or(false) {
             args.push("-v".to_string());
         }
-        self.run_compose_op(
+        self.run_compose_op_with_cancel(
             mgr,
             id,
             &name,
@@ -552,14 +640,24 @@ impl StackRuntime {
             StackAction::Down,
             args,
             false,
+            cancel,
         )
         .await
     }
 
     pub async fn start_stack(&self, mgr: &DockerClientManager, id: &str) -> Result<(), String> {
+        self.start_stack_with_cancel(mgr, id, None).await
+    }
+
+    pub async fn start_stack_with_cancel(
+        &self,
+        mgr: &DockerClientManager,
+        id: &str,
+        cancel: Option<CancelToken>,
+    ) -> Result<(), String> {
         if let Ok((name, cf, wd, env)) = self.resolve_target(mgr, id).await {
             return self
-                .run_compose_op(
+                .run_compose_op_with_cancel(
                     mgr,
                     id,
                     &name,
@@ -569,6 +667,7 @@ impl StackRuntime {
                     StackAction::Start,
                     vec!["start".to_string()],
                     false,
+                    cancel,
                 )
                 .await;
         }
@@ -578,15 +677,27 @@ impl StackRuntime {
             .into_iter()
             .filter(|c| c.compose_project.as_deref() == Some(project))
         {
+            if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                return Err("Operation cancelled".to_string());
+            }
             start_container(mgr, &c.id).await?;
         }
         Ok(())
     }
 
     pub async fn stop_stack(&self, mgr: &DockerClientManager, id: &str) -> Result<(), String> {
+        self.stop_stack_with_cancel(mgr, id, None).await
+    }
+
+    pub async fn stop_stack_with_cancel(
+        &self,
+        mgr: &DockerClientManager,
+        id: &str,
+        cancel: Option<CancelToken>,
+    ) -> Result<(), String> {
         if let Ok((name, cf, wd, env)) = self.resolve_target(mgr, id).await {
             return self
-                .run_compose_op(
+                .run_compose_op_with_cancel(
                     mgr,
                     id,
                     &name,
@@ -596,6 +707,7 @@ impl StackRuntime {
                     StackAction::Stop,
                     vec!["stop".to_string()],
                     false,
+                    cancel,
                 )
                 .await;
         }
@@ -605,15 +717,27 @@ impl StackRuntime {
             .into_iter()
             .filter(|c| c.compose_project.as_deref() == Some(project))
         {
+            if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                return Err("Operation cancelled".to_string());
+            }
             stop_container(mgr, &c.id).await?;
         }
         Ok(())
     }
 
     pub async fn restart_stack(&self, mgr: &DockerClientManager, id: &str) -> Result<(), String> {
+        self.restart_stack_with_cancel(mgr, id, None).await
+    }
+
+    pub async fn restart_stack_with_cancel(
+        &self,
+        mgr: &DockerClientManager,
+        id: &str,
+        cancel: Option<CancelToken>,
+    ) -> Result<(), String> {
         if let Ok((name, cf, wd, env)) = self.resolve_target(mgr, id).await {
             return self
-                .run_compose_op(
+                .run_compose_op_with_cancel(
                     mgr,
                     id,
                     &name,
@@ -623,6 +747,7 @@ impl StackRuntime {
                     StackAction::Restart,
                     vec!["restart".to_string()],
                     false,
+                    cancel,
                 )
                 .await;
         }
@@ -632,14 +757,26 @@ impl StackRuntime {
             .into_iter()
             .filter(|c| c.compose_project.as_deref() == Some(project))
         {
+            if cancel.as_ref().is_some_and(|t| t.is_cancelled()) {
+                return Err("Operation cancelled".to_string());
+            }
             restart_container(mgr, &c.id).await?;
         }
         Ok(())
     }
 
     pub async fn pull_stack(&self, mgr: &DockerClientManager, id: &str) -> Result<(), String> {
+        self.pull_stack_with_cancel(mgr, id, None).await
+    }
+
+    pub async fn pull_stack_with_cancel(
+        &self,
+        mgr: &DockerClientManager,
+        id: &str,
+        cancel: Option<CancelToken>,
+    ) -> Result<(), String> {
         let (name, cf, wd, env) = self.resolve_target(mgr, id).await?;
-        self.run_compose_op(
+        self.run_compose_op_with_cancel(
             mgr,
             id,
             &name,
@@ -649,6 +786,7 @@ impl StackRuntime {
             StackAction::Pull,
             vec!["pull".to_string()],
             false,
+            cancel,
         )
         .await
     }

@@ -1131,6 +1131,8 @@ export interface HarborApi {
   stopStack: (id: string) => Promise<void>
   restartStack: (id: string) => Promise<void>
   pullStack: (id: string) => Promise<void>
+  cancelStackOp: (id: string) => Promise<boolean>
+  cancelTask: (taskId: string) => Promise<boolean>
   getStackOutput: (id: string) => Promise<StackOutputBuffer>
   pickStackFile: (kind?: 'compose' | 'env') => Promise<PickedStackFile | null>
   onStackOutput: (cb: (chunk: StackOutputChunk) => void) => () => void

@@ -71,19 +71,56 @@ function resolveStackName(id: string): string {
   return match?.name ?? id.replace(/^discovered:/, '')
 }
 
+export class TaskCancelledError extends Error {
+  constructor(message = 'Task cancelled by user') {
+    super(message)
+    this.name = 'TaskCancelledError'
+  }
+}
+
+export function isTaskCancelledError(err: unknown): boolean {
+  if (err instanceof TaskCancelledError) return true
+  if (err instanceof Error) {
+    const msg = err.message.toLowerCase()
+    return msg.includes('operation cancelled') || msg.includes('cancelled by user')
+  }
+  return false
+}
+
 async function trackCommand<T>(
   opts: {
     id?: string
     runningLabel: string
     completedLabel?: string | ((res: T) => string)
     failedLabel?: string
+    onCancel?: (cmdId: string) => Promise<void> | void
   },
   fn: (cmdId: string) => Promise<T>
 ): Promise<T> {
   const store = useAppStore.getState()
   const cmdId = store.startCommand(opts.runningLabel, opts.id)
+  let cancelled = false
+  let rejectCancel: ((err: Error) => void) | null = null
+
+  const cancelPromise = new Promise<never>((_resolve, reject) => {
+    rejectCancel = reject
+  })
+
+  store.registerCommandCancel(cmdId, async () => {
+    cancelled = true
+    try {
+      if (opts.onCancel) {
+        await opts.onCancel(cmdId)
+      } else {
+        await invoke<boolean>('tasks_cancel', { taskId: cmdId }).catch(() => false)
+      }
+    } finally {
+      rejectCancel?.(new TaskCancelledError())
+    }
+  })
+
   try {
-    const result = await fn(cmdId)
+    const result = await Promise.race([fn(cmdId), cancelPromise])
     const doneLabel =
       typeof opts.completedLabel === 'function'
         ? opts.completedLabel(result)
@@ -91,9 +128,18 @@ async function trackCommand<T>(
     useAppStore.getState().finishCommand(cmdId, { ok: true, label: doneLabel })
     return result
   } catch (err) {
+    if (cancelled || isTaskCancelledError(err)) {
+      useAppStore.getState().finishCommand(cmdId, {
+        cancelled: true,
+        label: `Cancelled: ${opts.runningLabel.replace(/\.+$/, '')}`
+      })
+      throw err instanceof TaskCancelledError ? err : new TaskCancelledError()
+    }
     const failLabel = opts.failedLabel ?? `Failed: ${opts.runningLabel.replace(/\.+$/, '')}`
     useAppStore.getState().finishCommand(cmdId, { ok: false, label: failLabel })
     throw err
+  } finally {
+    useAppStore.getState().unregisterCommandCancel(cmdId)
   }
 }
 
@@ -631,35 +677,35 @@ export function createTauriHarborApi(): HarborApi {
       const name = resolveStackName(id)
       return trackCommand(
         { runningLabel: `Deploying stack ${name}...`, completedLabel: `Deployed stack ${name}` },
-        () => invoke('stacks_up', { id, opts: opts ?? null })
+        (cmdId) => invoke('stacks_up', { id, opts: opts ?? null, taskId: cmdId })
       )
     },
     downStack: (id: string, opts?: StackDownOptions) => {
       const name = resolveStackName(id)
       return trackCommand(
         { runningLabel: `Stopping stack ${name}...`, completedLabel: `Stopped stack ${name}` },
-        () => invoke('stacks_down', { id, opts: opts ?? null })
+        (cmdId) => invoke('stacks_down', { id, opts: opts ?? null, taskId: cmdId })
       )
     },
     startStack: (id: string) => {
       const name = resolveStackName(id)
       return trackCommand(
         { runningLabel: `Starting stack ${name}...`, completedLabel: `Started stack ${name}` },
-        () => invoke('stacks_start', { id })
+        (cmdId) => invoke('stacks_start', { id, taskId: cmdId })
       )
     },
     stopStack: (id: string) => {
       const name = resolveStackName(id)
       return trackCommand(
         { runningLabel: `Stopping stack ${name}...`, completedLabel: `Stopped stack ${name}` },
-        () => invoke('stacks_stop', { id })
+        (cmdId) => invoke('stacks_stop', { id, taskId: cmdId })
       )
     },
     restartStack: (id: string) => {
       const name = resolveStackName(id)
       return trackCommand(
         { runningLabel: `Restarting stack ${name}...`, completedLabel: `Restarted stack ${name}` },
-        () => invoke('stacks_restart', { id })
+        (cmdId) => invoke('stacks_restart', { id, taskId: cmdId })
       )
     },
     pullStack: (id: string) => {
@@ -669,9 +715,11 @@ export function createTauriHarborApi(): HarborApi {
           runningLabel: `Pulling images for stack ${name}...`,
           completedLabel: `Pulled images for ${name}`
         },
-        () => invoke('stacks_pull', { id })
+        (cmdId) => invoke('stacks_pull', { id, taskId: cmdId })
       )
     },
+    cancelStackOp: (id: string) => invoke<boolean>('stacks_cancel_op', { id }),
+    cancelTask: (taskId: string) => invoke<boolean>('tasks_cancel', { taskId }),
     getStackOutput: (id: string) => invoke('stacks_get_output', { id }),
     pickStackFile: (kind?: 'compose' | 'env') =>
       invoke('stacks_pick_file', { kind: kind ?? 'compose' }),

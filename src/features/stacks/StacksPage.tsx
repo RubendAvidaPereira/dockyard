@@ -20,9 +20,11 @@ import {
   Square,
   Terminal,
   Trash2,
+  X,
   Zap
 } from 'lucide-react'
 import { redactEnvFileContent, redactText } from '@/domain/redaction'
+import { isTaskCancelledError } from '@/infrastructure/tauri/harborClient'
 import type {
   StackFilesContent,
   StackOutputBuffer,
@@ -308,6 +310,13 @@ export const Stacks: React.FC = () => {
       addToast({ title: `${stack.name}: ${label}`, variant: 'success' })
     } catch (err) {
       await refetch()
+      if (isTaskCancelledError(err)) {
+        addToast({
+          title: `${stack.name}: Cancelled`,
+          variant: 'info'
+        })
+        return
+      }
       addToast({
         title: `${stack.name}: ${label} failed`,
         description: err instanceof Error ? err.message : String(err),
@@ -715,6 +724,17 @@ export const Stacks: React.FC = () => {
 
                   {/* Stack Action Toolbar */}
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {isDeploying && (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() => void window.harbor.cancelStackOp(stack.id)}
+                        title="Cancel running stack operation"
+                      >
+                        <X className="w-3 h-3" />
+                        Cancel
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="secondary"

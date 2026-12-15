@@ -11,5 +11,6 @@ pub mod redaction;
 pub mod stacks;
 pub mod streams;
 pub mod system;
+pub mod tasks;
 pub mod volume_fs;
 pub mod volumes;

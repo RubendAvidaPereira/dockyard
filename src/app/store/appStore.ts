@@ -59,13 +59,15 @@ function savePersistedTerminalDrawerHeight(height: number): void {
 }
 
 let commandResultTimer: ReturnType<typeof setTimeout> | null = null
+const commandCancelHandlers = new Map<string, () => Promise<void> | void>()
 
 export interface CommandActivity {
   id: string
   label: string
   startedAt: number
   progress?: number
-  status: 'running' | 'completed' | 'failed'
+  status: 'running' | 'completed' | 'failed' | 'cancelled'
+  cancelling?: boolean
 }
 
 export type UpdateStatus =
@@ -201,8 +203,12 @@ interface AppState {
   resetEngineUpdateForTarget: () => void
   setEngineUpdateModalOpen: (open: boolean) => void
   startCommand: (label: string, id?: string) => string
+  registerCommandCancel: (id: string, handler: () => Promise<void> | void) => void
+  unregisterCommandCancel: (id: string) => void
+  cancelCommand: (id: string) => Promise<void>
+  cancelAllCommands: () => Promise<void>
   updateCommandProgress: (id: string, patch: { progress?: number; label?: string }) => void
-  finishCommand: (id: string, opts?: { ok?: boolean; label?: string }) => void
+  finishCommand: (id: string, opts?: { ok?: boolean; cancelled?: boolean; label?: string }) => void
   resetCommandActivity: () => void
 }
 
@@ -396,6 +402,32 @@ export const useAppStore = create<AppState>((set) => ({
     }))
     return cmdId
   },
+  registerCommandCancel: (id, handler) => {
+    commandCancelHandlers.set(id, handler)
+  },
+  unregisterCommandCancel: (id) => {
+    commandCancelHandlers.delete(id)
+  },
+  cancelCommand: async (id) => {
+    set((s) => ({
+      activeCommands: s.activeCommands.map((c) =>
+        c.id === id ? { ...c, cancelling: true } : c
+      )
+    }))
+    const handler = commandCancelHandlers.get(id)
+    if (handler) {
+      await handler()
+    } else {
+      useAppStore.getState().finishCommand(id, {
+        cancelled: true,
+        label: 'Task cancelled'
+      })
+    }
+  },
+  cancelAllCommands: async () => {
+    const ids = useAppStore.getState().activeCommands.map((c) => c.id)
+    await Promise.all(ids.map((id) => useAppStore.getState().cancelCommand(id)))
+  },
   updateCommandProgress: (id, patch) =>
     set((s) => ({
       activeCommands: s.activeCommands.map((c) => {
@@ -411,6 +443,7 @@ export const useAppStore = create<AppState>((set) => ({
       })
     })),
   finishCommand: (id, opts) => {
+    commandCancelHandlers.delete(id)
     let resolvedEntry: CommandActivity | null = null
     let remainingCount = 0
 
@@ -423,11 +456,18 @@ export const useAppStore = create<AppState>((set) => ({
         return { activeCommands: nextActive }
       }
 
+      const status: CommandActivity['status'] = opts?.cancelled
+        ? 'cancelled'
+        : opts?.ok === false
+          ? 'failed'
+          : 'completed'
+
       resolvedEntry = {
         ...target,
         label: opts?.label ?? target.label,
         progress: 100,
-        status: opts?.ok === false ? 'failed' : 'completed'
+        cancelling: false,
+        status
       }
 
       return {
@@ -447,6 +487,7 @@ export const useAppStore = create<AppState>((set) => ({
     }
   },
   resetCommandActivity: () => {
+    commandCancelHandlers.clear()
     if (commandResultTimer) {
       clearTimeout(commandResultTimer)
       commandResultTimer = null

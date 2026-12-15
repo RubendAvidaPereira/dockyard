@@ -4,6 +4,7 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::infrastructure::wsl::hidden_command;
+use crate::services::tasks::CancelToken;
 use dockyard_domain::{DockerEngineStatus, ResolvedTarget};
 
 const WSL_COMPOSE_SH: &str = r#"if docker compose version >/dev/null 2>&1; then
@@ -194,11 +195,16 @@ pub fn build_compose_invocation(
 
 async fn spawn_and_stream_compose<F>(
     inv: &ComposeInvocation,
+    cancel: Option<&CancelToken>,
     on_output: &mut F,
 ) -> Result<(i32, String), String>
 where
     F: FnMut(&str, String) + Send,
 {
+    if cancel.is_some_and(|c| c.is_cancelled()) {
+        return Err("Operation cancelled".to_string());
+    }
+
     let mut cmd = hidden_command(&inv.command);
     cmd.args(&inv.args)
         .stdin(Stdio::null())
@@ -240,11 +246,31 @@ where
     drop(tx);
 
     let mut stderr_buf = String::new();
-    while let Some((stream, line)) = rx.recv().await {
-        if stream == "stderr" {
-            stderr_buf.push_str(&line);
+    let mut cancel_rx = cancel.cloned();
+    loop {
+        tokio::select! {
+            maybe_line = rx.recv() => {
+                match maybe_line {
+                    Some((stream, line)) => {
+                        if stream == "stderr" {
+                            stderr_buf.push_str(&line);
+                        }
+                        on_output(stream, line);
+                    }
+                    None => break,
+                }
+            }
+            _ = async {
+                match cancel_rx.as_mut() {
+                    Some(token) => token.cancelled().await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err("Operation cancelled".to_string());
+            }
         }
-        on_output(stream, line);
     }
 
     let status = child
@@ -262,6 +288,35 @@ pub async fn run_compose_command<F>(
     env_file_path: Option<&str>,
     subcommand_args: &[String],
     docker_host_override: Option<&str>,
+    on_output: F,
+) -> Result<i32, String>
+where
+    F: FnMut(&str, String) + Send,
+{
+    run_compose_command_cancellable(
+        target,
+        project_name,
+        compose_file_path,
+        working_dir,
+        env_file_path,
+        subcommand_args,
+        docker_host_override,
+        None,
+        on_output,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_compose_command_cancellable<F>(
+    target: &DockerEngineStatus,
+    project_name: &str,
+    compose_file_path: &str,
+    working_dir: &str,
+    env_file_path: Option<&str>,
+    subcommand_args: &[String],
+    docker_host_override: Option<&str>,
+    cancel: Option<CancelToken>,
     mut on_output: F,
 ) -> Result<i32, String>
 where
@@ -279,7 +334,7 @@ where
     );
 
     let is_wsl = target.resolved_target == ResolvedTarget::Wsl && target.wsl_distro.is_some();
-    match spawn_and_stream_compose(&inv, &mut on_output).await {
+    match spawn_and_stream_compose(&inv, cancel.as_ref(), &mut on_output).await {
         Ok((code, stderr_buf)) => {
             if !is_wsl
                 && code != 0
@@ -295,13 +350,14 @@ where
                     true,
                     docker_host_override,
                 );
-                let (v1_code, _) = spawn_and_stream_compose(&v1_inv, &mut on_output).await?;
+                let (v1_code, _) =
+                    spawn_and_stream_compose(&v1_inv, cancel.as_ref(), &mut on_output).await?;
                 return Ok(v1_code);
             }
             Ok(code)
         }
         Err(first_err) => {
-            if !is_wsl {
+            if !is_wsl && !cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
                 let v1_inv = build_compose_invocation(
                     target,
                     project_name,
@@ -312,7 +368,9 @@ where
                     true,
                     docker_host_override,
                 );
-                if let Ok((v1_code, _)) = spawn_and_stream_compose(&v1_inv, &mut on_output).await {
+                if let Ok((v1_code, _)) =
+                    spawn_and_stream_compose(&v1_inv, cancel.as_ref(), &mut on_output).await
+                {
                     return Ok(v1_code);
                 }
             }

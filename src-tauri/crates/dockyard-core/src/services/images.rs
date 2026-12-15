@@ -6,6 +6,7 @@ use futures_util::StreamExt;
 use std::collections::HashSet;
 
 use crate::infrastructure::docker_client::DockerClientManager;
+use crate::services::tasks::CancelToken;
 use dockyard_domain::{ImageSummary, PruneResult, PullProgressEvent};
 
 pub async fn list_images(mgr: &DockerClientManager) -> Result<Vec<ImageSummary>, String> {
@@ -65,11 +66,28 @@ pub async fn pull_image<F>(
     mgr: &DockerClientManager,
     image_ref: &str,
     pull_id: &str,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(PullProgressEvent),
+{
+    pull_image_cancellable(mgr, image_ref, pull_id, None, on_progress).await
+}
+
+pub async fn pull_image_cancellable<F>(
+    mgr: &DockerClientManager,
+    image_ref: &str,
+    pull_id: &str,
+    cancel: Option<CancelToken>,
     mut on_progress: F,
 ) -> Result<(), String>
 where
     F: FnMut(PullProgressEvent),
 {
+    if cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
+        return Err("Operation cancelled".to_string());
+    }
+
     let docker = mgr.get_client().await?;
     let full_ref = if image_ref.contains(':') {
         image_ref.to_string()
@@ -86,7 +104,33 @@ where
         None,
     );
 
-    while let Some(item) = stream.next().await {
+    let mut cancel_rx = cancel;
+    loop {
+        let next_item = tokio::select! {
+            item = stream.next() => item,
+            _ = async {
+                match cancel_rx.as_mut() {
+                    Some(token) => token.cancelled().await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                let msg = "Cancelled by user".to_string();
+                on_progress(PullProgressEvent {
+                    pull_id: pull_id.to_string(),
+                    id: None,
+                    status: "Cancelled".to_string(),
+                    progress: None,
+                    current: None,
+                    total: None,
+                    done: Some(true),
+                    error: Some(msg.clone()),
+                });
+                return Err(msg);
+            }
+        };
+        let Some(item) = next_item else {
+            break;
+        };
         match item {
             Ok(info) => {
                 on_progress(PullProgressEvent {

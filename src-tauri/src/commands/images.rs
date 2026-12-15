@@ -1,8 +1,8 @@
 use tauri::{AppHandle, Emitter, State};
 
 use dockyard_core::services::images::{
-    get_image_history, inspect_image, list_images, prune_images, pull_image, remove_image,
-    tag_image,
+    get_image_history, inspect_image, list_images, prune_images, pull_image_cancellable,
+    remove_image, tag_image,
 };
 use dockyard_domain::{ImageSummary, PruneResult};
 
@@ -47,10 +47,13 @@ pub async fn images_pull(
     image_ref: String,
     pull_id: String,
 ) -> Result<(), String> {
-    pull_image(&state.docker, &image_ref, &pull_id, |evt| {
+    let token = state.tasks.register(pull_id.clone()).await;
+    let res = pull_image_cancellable(&state.docker, &image_ref, &pull_id, Some(token), |evt| {
         let _ = app.emit(events::IMAGES_PULL_PROGRESS, evt);
     })
-    .await
+    .await;
+    state.tasks.unregister(&pull_id).await;
+    res
 }
 
 #[tauri::command]

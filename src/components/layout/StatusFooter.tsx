@@ -5,6 +5,7 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpCircle,
+  Ban,
   Bot,
   Box,
   CheckCircle2,
@@ -17,7 +18,8 @@ import {
   ShieldCheck,
   ShieldOff,
   TerminalSquare,
-  Unlock
+  Unlock,
+  X
 } from 'lucide-react'
 import { useAppStore } from '@/app/store/appStore'
 import { Badge, Button, PulsingDot } from '@/components/ui'
@@ -39,7 +41,7 @@ import {
   summarizeContainerHealth
 } from '@/utils/mcpConfig'
 
-type FooterPopover = 'mcp' | 'events' | null
+type FooterPopover = 'mcp' | 'events' | 'tasks' | null
 
 export const StatusFooter: React.FC = () => {
   const queryClient = useQueryClient()
@@ -47,6 +49,8 @@ export const StatusFooter: React.FC = () => {
     recentEvents,
     activeCommands,
     lastCommandResult,
+    cancelCommand,
+    cancelAllCommands,
     setActiveNav,
     openSettingsSection,
     openContainerDetail,
@@ -100,6 +104,12 @@ export const StatusFooter: React.FC = () => {
     const timer = setInterval(() => setTick((t) => t + 1), 15000)
     return () => clearInterval(timer)
   }, [recentEvents.length])
+
+  useEffect(() => {
+    if (openPopover === 'tasks' && activeCommands.length === 0) {
+      setOpenPopover(null)
+    }
+  }, [openPopover, activeCommands.length])
 
   useEffect(() => {
     if (!openPopover) return
@@ -528,35 +538,122 @@ export const StatusFooter: React.FC = () => {
 
       {/* Center: Active / Recently Completed Command Status */}
       {displayCommand && (
-        <div
-          role="status"
-          aria-live="polite"
-          title={displayCommand.label}
-          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border min-w-0 max-w-[260px] sm:max-w-[360px] relative z-10 ${
-            displayCommand.status === 'failed'
-              ? 'bg-danger-soft/70 border-danger/30 text-danger'
-              : displayCommand.status === 'completed'
-                ? 'bg-success-soft/70 border-success/30 text-success'
-                : 'bg-accent-soft/70 border-accent/30 text-primary'
-          }`}
-        >
-          {displayCommand.status === 'running' ? (
-            <PulsingDot size="xs" />
-          ) : displayCommand.status === 'failed' ? (
-            <AlertTriangle className="w-3 h-3 text-danger shrink-0" />
-          ) : (
-            <CheckCircle2 className="w-3 h-3 text-success shrink-0" />
-          )}
-          <span className="truncate font-medium">{displayCommand.label}</span>
-          {displayCommand.status === 'running' && displayCommand.progress !== undefined && (
-            <span className="font-mono text-[10px] text-accent shrink-0">
-              {Math.round(displayCommand.progress)}%
-            </span>
-          )}
-          {extraCommandCount > 0 && (
-            <span className="px-1 rounded bg-elevated text-accent font-mono text-[10px] shrink-0">
-              +{extraCommandCount}
-            </span>
+        <div className="relative z-20 flex items-center">
+          <div
+            role="status"
+            aria-live="polite"
+            title={
+              displayCommand.status === 'running'
+                ? `${displayCommand.label} — click to view active tasks`
+                : displayCommand.label
+            }
+            onClick={() => {
+              if (activeCommands.length > 0) {
+                setOpenPopover((prev) => (prev === 'tasks' ? null : 'tasks'))
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border min-w-0 max-w-[280px] sm:max-w-[380px] transition-colors ${
+              activeCommands.length > 0 ? 'cursor-pointer' : ''
+            } ${
+              displayCommand.status === 'failed'
+                ? 'bg-danger-soft/70 border-danger/30 text-danger'
+                : displayCommand.status === 'cancelled'
+                  ? 'bg-warning-soft/60 border-warning/30 text-warning'
+                  : displayCommand.status === 'completed'
+                    ? 'bg-success-soft/70 border-success/30 text-success'
+                    : 'bg-accent-soft/70 border-accent/30 text-primary hover:bg-accent-soft'
+            }`}
+          >
+            {displayCommand.status === 'running' ? (
+              <PulsingDot size="xs" />
+            ) : displayCommand.status === 'failed' ? (
+              <AlertTriangle className="w-3 h-3 text-danger shrink-0" />
+            ) : displayCommand.status === 'cancelled' ? (
+              <Ban className="w-3 h-3 text-warning shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-3 h-3 text-success shrink-0" />
+            )}
+            <span className="truncate font-medium">{displayCommand.label}</span>
+            {displayCommand.status === 'running' && displayCommand.progress !== undefined && (
+              <span className="font-mono text-[10px] text-accent shrink-0">
+                {Math.round(displayCommand.progress)}%
+              </span>
+            )}
+            {extraCommandCount > 0 && (
+              <span className="px-1 rounded bg-elevated text-accent font-mono text-[10px] shrink-0">
+                +{extraCommandCount}
+              </span>
+            )}
+            {displayCommand.status === 'running' && (
+              <button
+                type="button"
+                disabled={displayCommand.cancelling}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void cancelCommand(displayCommand.id)
+                }}
+                title={displayCommand.cancelling ? 'Cancelling task...' : 'Cancel task'}
+                aria-label="Cancel task"
+                className="ml-0.5 p-0.5 rounded text-secondary hover:text-danger hover:bg-danger-soft/70 disabled:opacity-40 transition-colors shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {openPopover === 'tasks' && activeCommands.length > 0 && (
+            <div
+              role="dialog"
+              aria-label="Active tasks"
+              className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-80 rounded-xl bg-surface border border-border shadow-2xl p-3 space-y-2 z-50"
+            >
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-border">
+                <span className="text-xs font-semibold text-primary">
+                  Active Tasks ({activeCommands.length})
+                </span>
+                {activeCommands.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => void cancelAllCommands()}
+                    className="text-[11px] font-medium text-danger hover:underline"
+                  >
+                    Cancel All
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                {activeCommands.map((cmd) => (
+                  <div
+                    key={cmd.id}
+                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-elevated/60 border border-border/60"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <PulsingDot size="xs" />
+                      <span className="text-xs text-primary truncate" title={cmd.label}>
+                        {cmd.label}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {cmd.progress !== undefined && (
+                        <span className="font-mono text-[10px] text-accent">
+                          {Math.round(cmd.progress)}%
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={cmd.cancelling}
+                        onClick={() => void cancelCommand(cmd.id)}
+                        title={cmd.cancelling ? 'Cancelling...' : 'Cancel task'}
+                        aria-label={`Cancel ${cmd.label}`}
+                        className="p-1 rounded text-secondary hover:text-danger hover:bg-danger-soft/70 disabled:opacity-40 transition-colors"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}

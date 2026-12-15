@@ -6,5 +6,6 @@ pub mod networks;
 pub mod stacks;
 pub mod streams;
 pub mod system;
+pub mod tasks;
 pub mod updater;
 pub mod volumes;
