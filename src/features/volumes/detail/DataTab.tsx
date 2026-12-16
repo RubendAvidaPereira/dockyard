@@ -33,6 +33,7 @@ export const DataTab: React.FC<DataTabProps> = ({ volumeName }) => {
     <FileExplorer
       rootLabel={volumeName}
       initialPath="/"
+      resetKey={volumeName}
       loadingHint="Starting lightweight volume helper container (first open may pull busybox:musl)..."
       onList={(subPath) => window.harbor.listVolumeFiles(volumeName, subPath)}
       onRead={(subPath) => window.harbor.readVolumeFile(volumeName, subPath)}

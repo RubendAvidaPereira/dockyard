@@ -1,5 +1,8 @@
-use bollard::{API_DEFAULT_VERSION, Docker};
+use bollard::{API_DEFAULT_VERSION, BollardRequest, Docker};
 use futures_util::StreamExt;
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -79,6 +82,27 @@ pub fn linux_socket_error_hint(socket_path: &str, error_msg: &str) -> String {
     }
 }
 
+pub fn connect_pooled_http(http_url: &str, timeout_secs: u64) -> Result<Docker, String> {
+    let mut http_connector = HttpConnector::new();
+    http_connector.set_nodelay(true);
+    let mut builder = Client::builder(TokioExecutor::new());
+    builder
+        .pool_max_idle_per_host(8)
+        .pool_idle_timeout(Duration::from_secs(15));
+    let client = builder.build(http_connector);
+
+    Docker::connect_with_custom_transport(
+        move |req: BollardRequest| {
+            let client = client.clone();
+            async move { client.request(req).await.map_err(bollard::errors::Error::from) }
+        },
+        Some(http_url),
+        timeout_secs,
+        API_DEFAULT_VERSION,
+    )
+    .map_err(|e| format!("Failed to connect to HTTP Docker host {http_url}: {e}"))
+}
+
 pub fn connect_docker_endpoint(host: &str) -> Result<Docker, String> {
     let trimmed = host.trim();
     if trimmed.is_empty() {
@@ -114,16 +138,14 @@ pub fn connect_docker_endpoint(host: &str) -> Result<Docker, String> {
     }
     if trimmed.starts_with("tcp://") || trimmed.starts_with("http://") {
         let http_url = trimmed.replacen("tcp://", "http://", 1);
-        return Docker::connect_with_http(&http_url, 120, API_DEFAULT_VERSION)
-            .map_err(|e| format!("Failed to connect to HTTP Docker host {http_url}: {e}"));
+        return connect_pooled_http(&http_url, 120);
     }
     if trimmed.starts_with("https://") {
         return Docker::connect_with_host(trimmed)
             .map_err(|e| format!("Failed to connect to HTTPS Docker host {trimmed}: {e}"));
     }
     let http_url = format!("http://{trimmed}:2375");
-    Docker::connect_with_http(&http_url, 120, API_DEFAULT_VERSION)
-        .map_err(|e| format!("Failed to connect to HTTP Docker host {http_url}: {e}"))
+    connect_pooled_http(&http_url, 120)
 }
 
 #[derive(Clone)]
@@ -851,7 +873,7 @@ impl DockerClientManager {
         };
 
         let url = format!("http://127.0.0.1:{}", bridge.port());
-        let client_res = Docker::connect_with_http(&url, 120, API_DEFAULT_VERSION);
+        let client_res = connect_pooled_http(&url, 120);
         let mut last_err = String::from("Docker daemon did not respond to ping");
         let mut connected_client: Option<Docker> = None;
 
@@ -1035,8 +1057,7 @@ impl DockerClientManager {
 
         let ping_port = |port: u16| async move {
             let url = format!("http://127.0.0.1:{port}");
-            let client = Docker::connect_with_http(&url, 120, API_DEFAULT_VERSION)
-                .map_err(|e| e.to_string())?;
+            let client = connect_pooled_http(&url, 120)?;
             let mut last_err = String::from("Docker daemon did not respond to ping");
             for attempt in 0..2 {
                 if gen != self.connect_generation.load(Ordering::SeqCst) {

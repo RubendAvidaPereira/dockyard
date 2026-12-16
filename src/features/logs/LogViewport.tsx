@@ -70,11 +70,12 @@ export const LogViewport: React.FC<LogViewportProps> = ({
     return () => ro.disconnect()
   }, [])
 
+  const lastEntryId = entries[entries.length - 1]?.id
   useEffect(() => {
     if (!follow || !containerRef.current) return
     const el = containerRef.current
     el.scrollTop = el.scrollHeight
-  }, [entries.length, follow])
+  }, [entries.length, lastEntryId, follow])
 
   useEffect(() => {
     if (!scrollToIndexRequest || !containerRef.current) return

@@ -142,6 +142,7 @@ pub fn run() {
             commands::system::host_reveal_path,
             commands::system::host_pick_upload_file,
             commands::system::host_pick_save_path,
+            commands::system::host_save_text_file,
             commands::system::host_pick_ssh_key_file,
             commands::host_terminal::host_terminal_profiles,
             commands::host_terminal::host_terminal_start,

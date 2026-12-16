@@ -174,6 +174,24 @@ pub async fn host_pick_save_path(
 }
 
 #[tauri::command]
+pub async fn host_save_text_file(
+    host_dest_path: String,
+    content: String,
+) -> Result<u64, String> {
+    let trimmed = host_dest_path.trim();
+    if trimmed.is_empty() {
+        return Err("Destination path is empty.".to_string());
+    }
+    let dest = std::path::Path::new(trimmed);
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let bytes = content.as_bytes();
+    std::fs::write(dest, bytes).map_err(|e| e.to_string())?;
+    Ok(bytes.len() as u64)
+}
+
+#[tauri::command]
 pub async fn host_pick_ssh_key_file(app: AppHandle) -> Result<Option<String>, String> {
     let mut builder = app.dialog().file().set_title("Select SSH Private Key");
     if let Some(ssh_dir) =

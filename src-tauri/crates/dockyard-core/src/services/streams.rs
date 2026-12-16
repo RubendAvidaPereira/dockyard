@@ -99,28 +99,60 @@ impl StreamRegistry {
             );
 
             let mut end_err: Option<String> = None;
-            while let Some(item) = stream.next().await {
-                match item {
-                    Ok(output) => {
-                        let (kind, bytes) = match output {
-                            LogOutput::StdOut { message } => ("stdout", message),
-                            LogOutput::StdErr { message } => ("stderr", message),
-                            LogOutput::Console { message } => ("tty", message),
-                            LogOutput::StdIn { message } => ("stdout", message),
-                        };
-                        if !bytes.is_empty() {
-                            on_data(LogChunk {
-                                stream_id: sid.clone(),
-                                stream: kind.to_string(),
-                                text: String::from_utf8_lossy(&bytes).into_owned(),
-                            });
+            let mut pending: Vec<LogChunk> = Vec::new();
+            let mut pending_bytes = 0usize;
+            let mut ticker = tokio::time::interval(tokio::time::Duration::from_millis(25));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+            loop {
+                tokio::select! {
+                    biased;
+                    item_opt = stream.next() => {
+                        match item_opt {
+                            Some(Ok(output)) => {
+                                let (kind, bytes) = match output {
+                                    LogOutput::StdOut { message } => ("stdout", message),
+                                    LogOutput::StdErr { message } => ("stderr", message),
+                                    LogOutput::Console { message } => ("tty", message),
+                                    LogOutput::StdIn { message } => ("stdout", message),
+                                };
+                                if !bytes.is_empty() {
+                                    let text = String::from_utf8_lossy(&bytes);
+                                    pending_bytes += text.len();
+                                    if let Some(last) = pending.last_mut().filter(|c| c.stream == kind) {
+                                        last.text.push_str(&text);
+                                    } else {
+                                        pending.push(LogChunk {
+                                            stream_id: sid.clone(),
+                                            stream: kind.to_string(),
+                                            text: text.into_owned(),
+                                        });
+                                    }
+                                    if pending_bytes >= 64 * 1024 || pending.len() >= 128 {
+                                        for chunk in pending.drain(..) {
+                                            on_data(chunk);
+                                        }
+                                        pending_bytes = 0;
+                                    }
+                                }
+                            }
+                            Some(Err(e)) => {
+                                end_err = Some(e.to_string());
+                                break;
+                            }
+                            None => break,
                         }
                     }
-                    Err(e) => {
-                        end_err = Some(e.to_string());
-                        break;
+                    _ = ticker.tick(), if !pending.is_empty() => {
+                        for chunk in pending.drain(..) {
+                            on_data(chunk);
+                        }
+                        pending_bytes = 0;
                     }
                 }
+            }
+            for chunk in pending.drain(..) {
+                on_data(chunk);
             }
             registry.lock().await.remove(&sid);
             on_end(sid, end_err);

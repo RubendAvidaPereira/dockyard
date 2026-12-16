@@ -1,4 +1,4 @@
-use bollard::{API_DEFAULT_VERSION, Docker};
+use bollard::Docker;
 use std::collections::HashSet;
 use std::fmt;
 use std::io::Write as _;
@@ -17,6 +17,7 @@ use tokio::time::{Duration, sleep, timeout};
 use crate::config::ssh_secrets;
 use crate::infrastructure::wsl::hidden_command;
 use dockyard_domain::{SshAuthMethod, SshConfigHostInfo, SshTargetTestRequest, SshTargetTestResult};
+use crate::infrastructure::docker_client::connect_pooled_http;
 
 pub const DEFAULT_REMOTE_DOCKER_SOCKET: &str = "/var/run/docker.sock";
 const MAX_STDERR_BYTES: usize = 8192;
@@ -919,7 +920,7 @@ impl SshDockerBridge {
             .port();
 
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-        let sem = Arc::new(Semaphore::new(16));
+        let sem = Arc::new(Semaphore::new(32));
         let spec_clone = spec.clone();
         let ssh_bin = find_ssh_binary();
         let stderr_buf = Arc::new(Mutex::new(String::new()));
@@ -1006,7 +1007,7 @@ impl SshDockerBridge {
                                 _ = async {
                                     tokio::select! {
                                         _ = &mut to_child => {
-                                            let _ = timeout(Duration::from_secs(1), &mut from_child).await;
+                                            let _ = timeout(Duration::from_secs(5), &mut from_child).await;
                                         }
                                         _ = &mut from_child => {}
                                     }
@@ -1049,8 +1050,7 @@ impl SshDockerBridge {
 
 async fn ping_bridged_docker(bridge: &SshDockerBridge) -> Result<Docker, String> {
     let url = format!("http://127.0.0.1:{}", bridge.port());
-    let client = Docker::connect_with_http(&url, 120, API_DEFAULT_VERSION)
-        .map_err(|e| format!("Failed to initialize Docker HTTP client: {e}"))?;
+    let client = connect_pooled_http(&url, 120)?;
     let mut last_err = String::from("Docker daemon did not respond to ping");
     for attempt in 0..2 {
         match timeout(Duration::from_secs(5), client.ping()).await {

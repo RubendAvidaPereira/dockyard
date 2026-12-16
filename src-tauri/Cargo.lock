@@ -1019,6 +1019,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "hyper",
+ "hyper-util",
  "portable-pty",
  "rand 0.8.8",
  "regex",

@@ -89,7 +89,8 @@ pub fn parse_time_spec(input: Option<&TimeSpec>, now_secs: Option<i64>) -> Resul
                     num
                 }));
             }
-            let rel_re = Regex::new(r"(?i)^(\d+)(s|m|h|d)$").unwrap();
+            static REL_RE: OnceLock<Regex> = OnceLock::new();
+            let rel_re = REL_RE.get_or_init(|| Regex::new(r"(?i)^(\d+)(s|m|h|d)$").unwrap());
             if let Some(caps) = rel_re.captures(trimmed) {
                 let val = caps[1].parse::<i64>().unwrap_or(0);
                 let mult = match caps[2].to_lowercase().as_str() {

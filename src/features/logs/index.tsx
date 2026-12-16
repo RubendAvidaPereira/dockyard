@@ -12,6 +12,7 @@ import type {
 } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useContainers, useEngineStatus, useSettings } from '@/hooks/useDockerQueries'
+import { formatBytes } from '@/utils/format'
 import { EmptyState } from '@/components/ui'
 import { ContainerPickerPanel } from './ContainerPickerPanel'
 import { LogsToolbar, type TimeRangePreset, type TimestampMode } from './LogsToolbar'
@@ -20,6 +21,7 @@ import { LogViewport } from './LogViewport'
 import { LogErrorsDrawer } from './LogErrorsDrawer'
 
 const LOGS_SELECTION_STORAGE_PREFIX = 'dockyard:logs-selection:'
+const maskedEntryCache = new WeakMap<LogEntry, LogEntry>()
 
 interface PersistedLogSelection {
   ids: string[]
@@ -199,6 +201,7 @@ export const Logs: React.FC = () => {
 
   // Live session ref & async request guards
   const activeSessionIdRef = useRef<string | null>(null)
+  const startedSessionIdRef = useRef<string | null>(null)
   const searchReqIdRef = useRef(0)
   const summaryReqIdRef = useRef(0)
 
@@ -324,16 +327,30 @@ export const Logs: React.FC = () => {
         unsub = unlisten
 
         const { since, tail } = presetToSince(timeRange)
+        const initialIds = selectedIdsRef.current
+        const initialAutoAttach = autoAttachRef.current
         await window.harbor.startMultiLogs({
           sessionId,
-          containerIds: selectedIdsRef.current,
-          autoAttachRunning: autoAttachRef.current,
+          containerIds: initialIds,
+          autoAttachRunning: initialAutoAttach,
           tail: tail ?? 150,
           since
         })
 
         if (cancelled) {
           void window.harbor.stopMultiLogs(sessionId)
+          return
+        }
+        startedSessionIdRef.current = sessionId
+        if (
+          selectedIdsRef.current !== initialIds ||
+          autoAttachRef.current !== initialAutoAttach
+        ) {
+          void window.harbor.updateMultiLogs({
+            sessionId,
+            containerIds: selectedIdsRef.current,
+            autoAttachRunning: autoAttachRef.current
+          })
         }
       } catch (err) {
         if (!cancelled) {
@@ -353,6 +370,9 @@ export const Logs: React.FC = () => {
       if (activeSessionIdRef.current === sessionId) {
         activeSessionIdRef.current = null
       }
+      if (startedSessionIdRef.current === sessionId) {
+        startedSessionIdRef.current = null
+      }
       if (unsub) {
         unsub()
       }
@@ -367,8 +387,8 @@ export const Logs: React.FC = () => {
 
   // Sync container selection or autoAttach updates to active live session
   useEffect(() => {
-    const sid = activeSessionIdRef.current
-    if (!sid || mode !== 'live') return
+    const sid = startedSessionIdRef.current
+    if (!sid || sid !== activeSessionIdRef.current || mode !== 'live') return
     void window.harbor.updateMultiLogs({
       sessionId: sid,
       containerIds: selectedIdsArray,
@@ -639,9 +659,14 @@ export const Logs: React.FC = () => {
   const maskEntry = useCallback(
     (e: LogEntry): LogEntry => {
       if (!maskSecrets) return e
+      const cached = maskedEntryCache.get(e)
+      if (cached) return cached
       const msg = redactText(e.message).text
       const plain = redactText(e.plainText).text
-      return msg === e.message && plain === e.plainText ? e : { ...e, message: msg, plainText: plain }
+      const masked =
+        msg === e.message && plain === e.plainText ? e : { ...e, message: msg, plainText: plain }
+      maskedEntryCache.set(e, masked)
+      return masked
     },
     [maskSecrets]
   )
@@ -690,20 +715,34 @@ export const Logs: React.FC = () => {
     addToast({ title: `Copied ${displayEntries.length} log lines`, variant: 'success' })
   }
 
-  const handleDownload = (format: 'log' | 'jsonl'): void => {
-    const content =
-      format === 'jsonl'
-        ? displayEntries.map((e) => JSON.stringify(e)).join('\n')
-        : displayEntries
-            .map((e) => `${e.timestamp ?? ''} [${e.containerName}] ${e.plainText}`.trim())
-            .join('\n')
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `dockyard-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.${format}`
-    a.click()
-    URL.revokeObjectURL(url)
+  const handleDownload = async (format: 'log' | 'jsonl'): Promise<void> => {
+    if (displayEntries.length === 0) {
+      addToast({ title: 'No logs to download', variant: 'warning' })
+      return
+    }
+    try {
+      const defaultName = `dockyard-logs-${new Date().toISOString().replace(/[:.]/g, '-')}.${format}`
+      const savePath = await window.harbor.pickSavePath(defaultName)
+      if (!savePath) return
+      const content =
+        format === 'jsonl'
+          ? displayEntries.map((e) => JSON.stringify(e)).join('\n')
+          : displayEntries
+              .map((e) => `${e.timestamp ?? ''} [${e.containerName}] ${e.plainText}`.trim())
+              .join('\n')
+      const bytes = await window.harbor.saveTextFile(savePath, content)
+      addToast({
+        title: 'Logs exported',
+        description: `${formatBytes(bytes)} saved to ${savePath}`,
+        variant: 'success'
+      })
+    } catch (err) {
+      addToast({
+        title: 'Failed to export logs',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'danger'
+      })
+    }
   }
 
   const handleCopyLine = useCallback(
@@ -784,7 +823,7 @@ export const Logs: React.FC = () => {
           setMaskSecrets((v) => !v)
         }}
         onCopy={() => void handleCopyVisible()}
-        onDownload={handleDownload}
+        onDownload={(fmt) => void handleDownload(fmt)}
         onClear={() => {
           setLiveEntries([])
           pausedQueueRef.current = []

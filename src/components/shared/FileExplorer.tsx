@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   ChevronRight,
@@ -38,6 +38,7 @@ import { Badge, Button, Modal, PulsingDot } from '@/components/ui'
 export interface FileExplorerProps {
   rootLabel: string
   initialPath?: string
+  resetKey?: string
   loadingHint?: string
   onList: (path: string) => Promise<FsListResult>
   onRead: (path: string) => Promise<FsReadFileResult>
@@ -79,6 +80,7 @@ function mimeFromPath(filePath: string): string {
 export const FileExplorer: React.FC<FileExplorerProps> = ({
   rootLabel,
   initialPath = '/',
+  resetKey,
   loadingHint,
   onList,
   onRead,
@@ -117,28 +119,38 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [renameValue, setRenameValue] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<FsEntry | null>(null)
 
-  const loadDirectory = useCallback(
-    async (targetPath: string) => {
-      const normalized = targetPath.trim() || '/'
-      setLoading(true)
-      setError(null)
-      try {
-        const res = await onList(normalized)
-        setCurrentPath(res.path)
-        setPathInput(res.path)
-        setListResult(res)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err))
-      } finally {
+  const onListRef = useRef(onList)
+  onListRef.current = onList
+  const loadReqIdRef = useRef(0)
+
+  const loadDirectory = useCallback(async (targetPath: string) => {
+    const reqId = ++loadReqIdRef.current
+    const normalized = targetPath.trim() || '/'
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await onListRef.current(normalized)
+      if (reqId !== loadReqIdRef.current) return
+      setCurrentPath(res.path)
+      setPathInput(res.path)
+      setListResult(res)
+    } catch (err) {
+      if (reqId !== loadReqIdRef.current) return
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (reqId === loadReqIdRef.current) {
         setLoading(false)
       }
-    },
-    [onList]
-  )
+    }
+  }, [])
 
   useEffect(() => {
+    setSelectedEntry(null)
+    setFileData(null)
+    setEditing(false)
+    setListResult(null)
     void loadDirectory(initialPath || '/')
-  }, [initialPath, loadDirectory])
+  }, [initialPath, resetKey, loadDirectory])
 
   const openFilePreview = useCallback(
     async (entry: FsEntry) => {
@@ -410,9 +422,14 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           ) : error ? (
             <div className="p-6 text-xs text-danger space-y-2">
               <div>{error}</div>
-              <Button size="sm" variant="secondary" onClick={() => void loadDirectory('/')}>
-                Back to /
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="secondary" onClick={() => void loadDirectory(currentPath)}>
+                  Retry
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => void loadDirectory('/')}>
+                  Back to /
+                </Button>
+              </div>
             </div>
           ) : filteredEntries.length === 0 ? (
             <div className="p-8 text-center text-xs text-secondary">

@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 dockyard-domain = { path = "../dockyard-domain" }
 bollard = { version = "0.21", features = ["http", "pipe"] }
+hyper-util = { version = "0.1.5", features = ["http1", "client-legacy", "tokio"] }
 tokio = { version = "1", features = ["full"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }

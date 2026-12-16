@@ -1167,6 +1167,7 @@ export interface HarborApi {
   revealHostPath: (hostPath: string) => Promise<void>
   pickUploadFile: (allowDirectory?: boolean) => Promise<string | null>
   pickSavePath: (defaultName: string) => Promise<string | null>
+  saveTextFile: (hostDestPath: string, content: string) => Promise<number>
   pickSshKeyFile: () => Promise<string | null>
 
   // Host PC CLI

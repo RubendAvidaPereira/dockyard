@@ -788,6 +788,8 @@ export function createTauriHarborApi(): HarborApi {
     pickUploadFile: (allowDirectory?: boolean) =>
       invoke('host_pick_upload_file', { allowDirectory: allowDirectory ?? false }),
     pickSavePath: (defaultName: string) => invoke('host_pick_save_path', { defaultName }),
+    saveTextFile: (hostDestPath: string, content: string) =>
+      invoke('host_save_text_file', { hostDestPath, content }),
     pickSshKeyFile: () => invoke('host_pick_ssh_key_file'),
 
     // Host PC CLI

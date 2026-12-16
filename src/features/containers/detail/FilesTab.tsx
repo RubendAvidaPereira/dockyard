@@ -72,6 +72,7 @@ export const FilesTab: React.FC<FilesTabProps> = ({ containerId, isRunning }) =>
     <FileExplorer
       rootLabel="/"
       initialPath={containerInitialPath || '/'}
+      resetKey={containerId}
       onList={(dirPath) => window.harbor.listContainerFiles(containerId, dirPath)}
       onRead={(filePath) => window.harbor.readContainerFile(containerId, filePath)}
       onWrite={(req) => window.harbor.writeContainerFile(containerId, req)}

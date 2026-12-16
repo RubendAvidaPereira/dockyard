@@ -133,9 +133,9 @@ export const LogTimelineSparkline: React.FC<LogTimelineSparklineProps> = ({
               cursor={{ fill: 'rgba(255,255,255,0.06)' }}
               content={<SparklineTooltip />}
             />
-            <Bar dataKey="normal" stackId="a" fill="rgb(var(--accent-rgb))" radius={[0, 0, 0, 0]} />
-            <Bar dataKey="warn" stackId="a" fill="rgb(var(--warning-rgb))" radius={[0, 0, 0, 0]} />
-            <Bar dataKey="error" stackId="a" fill="rgb(var(--danger-rgb))" radius={[2, 2, 0, 0]} />
+            <Bar dataKey="normal" stackId="a" fill="rgb(var(--accent-rgb))" radius={[0, 0, 0, 0]} isAnimationActive={false} />
+            <Bar dataKey="warn" stackId="a" fill="rgb(var(--warning-rgb))" radius={[0, 0, 0, 0]} isAnimationActive={false} />
+            <Bar dataKey="error" stackId="a" fill="rgb(var(--danger-rgb))" radius={[2, 2, 0, 0]} isAnimationActive={false} />
           </BarChart>
         </ResponsiveContainer>
       </div>
