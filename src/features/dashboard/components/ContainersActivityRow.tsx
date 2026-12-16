@@ -3,45 +3,28 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   Activity,
   FileText,
-  HardDrive,
-  Layers,
   Play,
   RotateCw,
   Square,
   Terminal
 } from 'lucide-react'
-import type {
-  ContainerSummary,
-  EngineStatsSnapshot,
-  ImageSummary,
-  McpServerStatus,
-  SystemInfo,
-  VolumeSummary
-} from '@/domain/types'
+import type { ContainerSummary, EngineStatsSnapshot } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { queryKeys } from '@/hooks/useDockerQueries'
-import { formatBytes, formatRelativeTime } from '@/utils/format'
+import { formatBytes } from '@/utils/format'
 import { Badge, Button, PulsingDot } from '@/components/ui'
 
 interface ContainersActivityRowProps {
   containers: ContainerSummary[]
   latestStats: EngineStatsSnapshot | null
-  images: ImageSummary[]
-  volumes: VolumeSummary[]
-  info?: SystemInfo
-  mcpStatus?: McpServerStatus
 }
 
 export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
   containers,
-  latestStats,
-  images,
-  volumes,
-  info,
-  mcpStatus
+  latestStats
 }) => {
   const queryClient = useQueryClient()
-  const { setActiveNav, openContainerDetail, addToast, recentEvents } = useAppStore()
+  const { setActiveNav, openContainerDetail, addToast } = useAppStore()
   const [filter, setFilter] = useState<'all' | 'running' | 'stopped'>('all')
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({})
 
@@ -100,21 +83,9 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
     }
   }
 
-  const unusedImages = images.filter((i) => !i.inUse).length
-  const unusedVolumes = volumes.filter((v) => !v.inUse).length
-
-  const eventVariant = (action: string): 'success' | 'warning' | 'danger' | 'accent' | 'muted' => {
-    const a = action.toLowerCase()
-    if (a === 'start' || a === 'create' || a === 'pull' || a === 'unpause') return 'success'
-    if (a === 'stop' || a === 'pause' || a === 'restart') return 'warning'
-    if (a === 'die' || a === 'destroy' || a === 'kill' || a === 'remove') return 'danger'
-    return 'accent'
-  }
-
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div className="rounded-xl bg-surface border border-border p-4 flex flex-col min-w-0">
       {/* Active & Recent Containers */}
-      <div className="lg:col-span-2 rounded-xl bg-surface border border-border p-4 flex flex-col min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
             <Activity className="w-4 h-4 text-accent" />
@@ -174,6 +145,11 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium text-primary truncate">{c.name}</span>
+                        {c.composeProject && (
+                          <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded bg-elevated border border-border text-secondary truncate max-w-[140px]">
+                            {c.composeProject}
+                          </span>
+                        )}
                         {firstPort && (
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-elevated border border-border text-secondary shrink-0">
                             :{firstPort.publicPort}→{firstPort.privatePort}
@@ -184,7 +160,12 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
                     </div>
                   </button>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {c.status && (
+                      <span className="hidden md:inline text-[11px] text-secondary truncate max-w-[180px]">
+                        {c.status}
+                      </span>
+                    )}
                     {live && isRunning && (
                       <span className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono px-2 py-0.5 rounded-md bg-elevated/70 border border-border text-secondary">
                         <span className="text-accent">{live.cpuPercent.toFixed(1)}%</span>
@@ -257,87 +238,6 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
             })}
           </div>
         )}
-      </div>
-
-      {/* Live Activity & Engine Insights */}
-      <div className="rounded-xl bg-surface border border-border p-4 flex flex-col justify-between min-w-0">
-        <div>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-sm font-semibold text-primary">Live Activity</h2>
-            <span className="text-[11px] text-secondary font-mono">
-              {recentEvents.length} event{recentEvents.length === 1 ? '' : 's'}
-            </span>
-          </div>
-
-          {recentEvents.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border bg-elevated/20 px-3 py-5 text-center text-xs text-secondary">
-              Listening for live Docker engine events (container starts, stops, image pulls)...
-            </div>
-          ) : (
-            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-              {recentEvents.slice(0, 8).map((evt, idx) => (
-                <div
-                  key={`${evt.time}-${evt.id ?? idx}-${idx}`}
-                  className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-md bg-elevated/40"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Badge variant={eventVariant(evt.action)}>{evt.action}</Badge>
-                    <span className="text-primary truncate">{evt.type}</span>
-                    {evt.id && (
-                      <span className="text-[11px] font-mono text-secondary truncate">
-                        {evt.id.slice(0, 12)}
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[11px] text-secondary shrink-0">
-                    {formatRelativeTime(evt.time)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Engine Insights & Quick Cleanup */}
-        <div className="mt-4 pt-3 border-t border-border space-y-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
-            Engine Insights
-          </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <button
-              onClick={() => setActiveNav('images')}
-              className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-elevated/50 hover:bg-elevated border border-border transition-colors"
-            >
-              <span className="inline-flex items-center gap-1.5 text-secondary">
-                <Layers className="w-3.5 h-3.5 text-accent" />
-                Unused Img
-              </span>
-              <span className="font-mono font-semibold text-primary">{unusedImages}</span>
-            </button>
-
-            <button
-              onClick={() => setActiveNav('volumes')}
-              className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-elevated/50 hover:bg-elevated border border-border transition-colors"
-            >
-              <span className="inline-flex items-center gap-1.5 text-secondary">
-                <HardDrive className="w-3.5 h-3.5 text-warning" />
-                Unused Vol
-              </span>
-              <span className="font-mono font-semibold text-primary">{unusedVolumes}</span>
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between text-[11px] text-secondary pt-1">
-            <span>Storage: {info?.driver ?? '—'}</span>
-            <span>
-              MCP:{' '}
-              <span className={mcpStatus?.running ? 'text-success font-medium' : 'text-muted'}>
-                {mcpStatus?.running ? `:${mcpStatus.port}` : 'Off'}
-              </span>
-            </span>
-          </div>
-        </div>
-      </div>
     </div>
   )
 }

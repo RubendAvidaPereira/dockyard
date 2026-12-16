@@ -711,43 +711,57 @@ export const StatusFooter: React.FC = () => {
                 <div
                   role="dialog"
                   aria-label="Recent Docker events"
-                  className="absolute right-0 bottom-full mb-1.5 w-80 max-h-64 overflow-y-auto rounded-xl bg-surface border border-border shadow-xl py-1.5 z-50"
+                  className="absolute right-0 bottom-full mb-1.5 w-80 rounded-xl bg-surface border border-border shadow-xl py-1.5 z-50"
                 >
-                  <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-secondary border-b border-border">
-                    Recent Docker Events
+                  <div className="px-3 py-1 flex items-center justify-between border-b border-border">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-secondary">
+                      Recent Docker Events
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenPopover(null)
+                        setActiveNav('activity')
+                      }}
+                      className="text-[10px] font-medium text-accent hover:underline"
+                    >
+                      Open Live Activity
+                    </button>
                   </div>
-                  {recentEvents.length === 0 ? (
-                    <div className="px-3 py-3 text-xs text-muted text-center">
-                      No Docker events captured yet
-                    </div>
-                  ) : (
-                    recentEvents.slice(0, 10).map((evt, idx) => {
-                      const clickable = evt.type === 'container' && Boolean(evt.id)
-                      return (
-                        <button
-                          key={`${evt.time}-${evt.type}-${evt.action}-${evt.id ?? idx}`}
-                          type="button"
-                          disabled={!clickable}
-                          onClick={() => {
-                            if (clickable && evt.id) {
-                              setOpenPopover(null)
-                              openContainerDetail(evt.id, 'logs')
-                            }
-                          }}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px] ${
-                            clickable
-                              ? 'hover:bg-elevated text-primary cursor-pointer'
-                              : 'text-secondary cursor-default'
-                          }`}
-                        >
-                          <span className="truncate font-mono">{formatDockerEventSummary(evt)}</span>
-                          <span className="text-[10px] text-muted shrink-0">
-                            {formatRelativeTime(evt.time)}
-                          </span>
-                        </button>
-                      )
-                    })
-                  )}
+                  <div className="max-h-60 overflow-y-auto">
+                    {recentEvents.length === 0 ? (
+                      <div className="px-3 py-3 text-xs text-muted text-center">
+                        No Docker events captured yet
+                      </div>
+                    ) : (
+                      recentEvents.slice(0, 10).map((evt, idx) => {
+                        const clickable = evt.type === 'container' && Boolean(evt.id)
+                        return (
+                          <button
+                            key={`${evt.time}-${evt.type}-${evt.action}-${evt.id ?? idx}`}
+                            type="button"
+                            disabled={!clickable}
+                            onClick={() => {
+                              if (clickable && evt.id) {
+                                setOpenPopover(null)
+                                openContainerDetail(evt.id, 'logs')
+                              }
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px] ${
+                              clickable
+                                ? 'hover:bg-elevated text-primary cursor-pointer'
+                                : 'text-secondary cursor-default'
+                            }`}
+                          >
+                            <span className="truncate font-mono">{formatDockerEventSummary(evt)}</span>
+                            <span className="text-[10px] text-muted shrink-0">
+                              {formatRelativeTime(evt.time)}
+                            </span>
+                          </button>
+                        )
+                      })
+                    )}
+                  </div>
                 </div>
               )}
             </div>

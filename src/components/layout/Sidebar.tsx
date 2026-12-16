@@ -1,5 +1,6 @@
 import React from 'react'
 import {
+  Activity,
   Blocks,
   Box,
   HardDrive,
@@ -31,7 +32,8 @@ export const Sidebar: React.FC = () => {
     toggleSidebar,
     activeHostTerminalCount,
     terminalDrawerOpen,
-    toggleTerminalDrawer
+    toggleTerminalDrawer,
+    recentEvents
   } = useAppStore()
   const { data: engineStatus } = useEngineStatus()
   const connected = engineStatus?.connected ?? false
@@ -90,6 +92,12 @@ export const Sidebar: React.FC = () => {
       id: 'logs',
       label: 'Logs',
       icon: <ScrollText className="w-4 h-4" />
+    },
+    {
+      id: 'activity',
+      label: 'Live Activity',
+      icon: <Activity className="w-4 h-4" />,
+      badge: connected && recentEvents.length > 0 ? recentEvents.length : undefined
     },
     {
       id: 'images',

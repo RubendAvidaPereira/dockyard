@@ -29,6 +29,7 @@ import { Containers } from '@/features/containers/ContainersPage'
 import { ContainerDetail } from '@/features/containers/detail'
 import { Stacks } from '@/features/stacks/StacksPage'
 import { Logs } from '@/features/logs'
+import { LiveActivity } from '@/features/activity/LiveActivityPage'
 import { Images } from '@/features/images/ImagesPage'
 import { Volumes } from '@/features/volumes/VolumesPage'
 import { VolumeDetail } from '@/features/volumes/detail'
@@ -186,6 +187,8 @@ const HarborShell: React.FC = () => {
         return <Stacks />
       case 'logs':
         return <Logs />
+      case 'activity':
+        return <LiveActivity />
       case 'images':
         return <Images />
       case 'volumes':

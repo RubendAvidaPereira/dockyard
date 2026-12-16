@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  Activity,
   ArrowUpCircle,
   Blocks,
   Box,
@@ -121,6 +122,13 @@ export const CommandPalette: React.FC = () => {
         subtitle: 'Deep search across running and stopped containers',
         icon: <Search className="w-4 h-4 text-accent" />,
         onSelect: () => openLogs({ mode: 'search' })
+      },
+      {
+        id: 'nav-activity',
+        label: 'Go to Live Activity',
+        subtitle: 'Real-time Docker engine event stream',
+        icon: <Activity className="w-4 h-4 text-accent" />,
+        onSelect: () => setActiveNav('activity')
       },
       {
         id: 'nav-images',

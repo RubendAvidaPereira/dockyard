@@ -277,15 +277,8 @@ export const Dashboard: React.FC = () => {
         latestStats={latest}
       />
 
-      {/* Active & Recent Containers + Live Activity Feed */}
-      <ContainersActivityRow
-        containers={containers}
-        latestStats={latest}
-        images={images}
-        volumes={volumes}
-        info={info}
-        mcpStatus={mcpStatus}
-      />
+      {/* Active & Recent Containers */}
+      <ContainersActivityRow containers={containers} latestStats={latest} />
     </div>
   )
 }

@@ -85,6 +85,7 @@ export type NavSection =
   | 'containers'
   | 'stacks'
   | 'logs'
+  | 'activity'
   | 'images'
   | 'volumes'
   | 'networks'
@@ -182,6 +183,7 @@ interface AppState {
   addToast: (toast: Omit<ToastItem, 'id'>) => void
   removeToast: (id: string) => void
   pushDockerEvent: (event: DockerEventMessage) => void
+  clearDockerEvents: () => void
   setUpdateState: (patch: {
     updateStatus?: UpdateStatus
     updateInfo?: UpdateCheckResult | null
@@ -359,8 +361,9 @@ export const useAppStore = create<AppState>((set) => ({
   removeToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   pushDockerEvent: (event) =>
     set((s) => ({
-      recentEvents: [event, ...s.recentEvents].slice(0, 60)
+      recentEvents: [event, ...s.recentEvents].slice(0, 200)
     })),
+  clearDockerEvents: () => set({ recentEvents: [] }),
   setUpdateState: (patch) => set((s) => ({ ...s, ...patch })),
   setUpdateModalOpen: (updateModalOpen) => set({ updateModalOpen }),
   setEngineUpdateState: (patch) => set((s) => ({ ...s, ...patch })),
