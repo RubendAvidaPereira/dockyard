@@ -336,12 +336,120 @@ body {
   animation: dockyard-pulse-core 1.35s ease-in-out infinite;
 }
 
+@media (min-width: 1024px) {
+  .dockyard-dashboard-grid {
+    grid-template-columns: repeat(60, minmax(0, 1fr));
+    grid-auto-rows: 28px;
+    gap: 0;
+  }
+  .dockyard-dashboard-grid-active {
+    min-height: var(--grid-min-h, auto);
+  }
+  .dockyard-dashboard-item {
+    grid-column: var(--widget-col-start, 1) / span var(--widget-col-span, 12);
+    grid-row: var(--widget-row-start, 1) / span var(--widget-row-span, 5);
+  }
+  .dockyard-span-10 {
+    --widget-col-span: 10;
+  }
+  .dockyard-span-12 {
+    --widget-col-span: 12;
+  }
+  .dockyard-span-15 {
+    --widget-col-span: 15;
+  }
+  .dockyard-span-20 {
+    --widget-col-span: 20;
+  }
+  .dockyard-span-30 {
+    --widget-col-span: 30;
+  }
+  .dockyard-span-40 {
+    --widget-col-span: 40;
+  }
+  .dockyard-span-60 {
+    --widget-col-span: 60;
+  }
+}
+
+.dockyard-page-container,
+.dockyard-page-container-compact {
+  width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.dockyard-page-container {
+  max-width: 1360px;
+}
+
+.dockyard-page-container-compact {
+  max-width: 960px;
+}
+
+@media (min-width: 1600px) {
+  .dockyard-page-container {
+    max-width: 1520px;
+  }
+  .dockyard-page-container-compact {
+    max-width: 1080px;
+  }
+}
+
+@media (min-width: 2100px) {
+  .dockyard-page-container {
+    max-width: 1760px;
+  }
+  .dockyard-page-container-compact {
+    max-width: 1200px;
+  }
+}
+
+@media (min-width: 3000px) {
+  .dockyard-page-container {
+    max-width: 2040px;
+  }
+  .dockyard-page-container-compact {
+    max-width: 1360px;
+  }
+}
+
+.dockyard-dashboard-grid-active {
+  /* Extra drop room while dragging or customizing */
+}
+
+@keyframes dockyard-ios-wiggle {
+  0% {
+    transform: rotate(-0.55deg) translate3d(-0.5px, 0, 0);
+  }
+  50% {
+    transform: rotate(0.55deg) translate3d(0.5px, -0.5px, 0);
+  }
+  100% {
+    transform: rotate(-0.55deg) translate3d(-0.5px, 0, 0);
+  }
+}
+
+.dockyard-ios-wiggle {
+  animation: dockyard-ios-wiggle 270ms ease-in-out infinite;
+  transform-origin: center center;
+}
+
+.dockyard-ios-wiggle-alt {
+  animation: dockyard-ios-wiggle 310ms ease-in-out -135ms infinite reverse;
+  transform-origin: center center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dockyard-pulse-ring {
     animation: none;
     opacity: 0.3;
   }
   .dockyard-pulse-core {
+    animation: none;
+  }
+  .dockyard-ios-wiggle,
+  .dockyard-ios-wiggle-alt {
     animation: none;
   }
 }

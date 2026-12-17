@@ -10,6 +10,27 @@ import type {
   UpdateCheckResult,
   UpdateProgressEvent
 } from '@/domain/types'
+import {
+  addSpacerWidget,
+  createDefaultDashboardLayout,
+  loadPersistedDashboardLayout,
+  nudgeById,
+  nudgeWidgetInGrid,
+  removeSpacerWidget,
+  reorderById,
+  resizeWidget,
+  resolveGridPlacement,
+  savePersistedDashboardLayout,
+  setWidgetHeight,
+  setWidgetSpan,
+  toggleKpiVisibility,
+  toggleWidgetVisibility,
+  type DashboardKpiConfig,
+  type DashboardLayoutConfig,
+  type DashboardWidgetId,
+  type DashboardWidgetSpan,
+  type KpiCardId
+} from '@/features/dashboard/dashboardLayout'
 
 export type EngineUpdateCheckStatus = 'idle' | 'checking' | 'available' | 'up-to-date' | 'error'
 
@@ -150,6 +171,7 @@ interface AppState {
   lastEngineUpdateCheckedAt: number | null
   activeCommands: CommandActivity[]
   lastCommandResult: CommandActivity | null
+  dashboardLayout: DashboardLayoutConfig
 
   setActiveNav: (nav: NavSection) => void
   openSettingsSection: (sectionId: string) => void
@@ -212,6 +234,30 @@ interface AppState {
   updateCommandProgress: (id: string, patch: { progress?: number; label?: string }) => void
   finishCommand: (id: string, opts?: { ok?: boolean; cancelled?: boolean; label?: string }) => void
   resetCommandActivity: () => void
+  reorderDashboardWidgets: (sourceId: DashboardWidgetId, targetId: DashboardWidgetId) => void
+  placeDashboardWidget: (
+    id: DashboardWidgetId,
+    x: number,
+    y: number,
+    heightOverrides?: ReadonlyMap<DashboardWidgetId, number>
+  ) => void
+  moveDashboardWidgetStep: (id: DashboardWidgetId, direction: -1 | 1) => void
+  setDashboardWidgetSpan: (id: DashboardWidgetId, span: DashboardWidgetSpan) => void
+  setDashboardWidgetHeight: (id: DashboardWidgetId, h: number) => void
+  resizeDashboardWidget: (
+    id: DashboardWidgetId,
+    span: DashboardWidgetSpan,
+    customH: number
+  ) => void
+  toggleDashboardWidgetVisibility: (id: DashboardWidgetId) => void
+  reorderDashboardKpis: (sourceId: KpiCardId, targetId: KpiCardId) => void
+  moveDashboardKpiStep: (id: KpiCardId, direction: -1 | 1) => void
+  toggleDashboardKpiVisibility: (id: KpiCardId) => void
+  setDashboardKpis: (kpis: DashboardKpiConfig[]) => void
+  addDashboardSpacer: (span?: DashboardWidgetSpan) => void
+  removeDashboardSpacer: (id: DashboardWidgetId) => void
+  setDashboardLayout: (layout: DashboardLayoutConfig) => void
+  resetDashboardLayout: () => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -255,6 +301,7 @@ export const useAppStore = create<AppState>((set) => ({
   lastEngineUpdateCheckedAt: null,
   activeCommands: [],
   lastCommandResult: null,
+  dashboardLayout: loadPersistedDashboardLayout(),
 
   setActiveNav: (activeNav) =>
     set({
@@ -496,5 +543,108 @@ export const useAppStore = create<AppState>((set) => ({
       commandResultTimer = null
     }
     set({ activeCommands: [], lastCommandResult: null })
+  },
+  reorderDashboardWidgets: (sourceId, targetId) =>
+    set((s) => {
+      const next: DashboardLayoutConfig = {
+        ...s.dashboardLayout,
+        widgets: reorderById(s.dashboardLayout.widgets, sourceId, targetId)
+      }
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  placeDashboardWidget: (id, x, y, heightOverrides) =>
+    set((s) => {
+      const next: DashboardLayoutConfig = {
+        ...s.dashboardLayout,
+        widgets: resolveGridPlacement(s.dashboardLayout.widgets, id, x, y, heightOverrides)
+      }
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  moveDashboardWidgetStep: (id, direction) =>
+    set((s) => {
+      const next = nudgeWidgetInGrid(s.dashboardLayout, id, direction)
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  setDashboardWidgetSpan: (id, span) =>
+    set((s) => {
+      const next = setWidgetSpan(s.dashboardLayout, id, span)
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  setDashboardWidgetHeight: (id, h) =>
+    set((s) => {
+      const next = setWidgetHeight(s.dashboardLayout, id, h)
+      if (next === s.dashboardLayout) return {}
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  resizeDashboardWidget: (id, span, customH) =>
+    set((s) => {
+      const next = resizeWidget(s.dashboardLayout, id, span, customH)
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  toggleDashboardWidgetVisibility: (id) =>
+    set((s) => {
+      const next = toggleWidgetVisibility(s.dashboardLayout, id)
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  reorderDashboardKpis: (sourceId, targetId) =>
+    set((s) => {
+      const next: DashboardLayoutConfig = {
+        ...s.dashboardLayout,
+        kpis: reorderById(s.dashboardLayout.kpis, sourceId, targetId)
+      }
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  moveDashboardKpiStep: (id, direction) =>
+    set((s) => {
+      const next: DashboardLayoutConfig = {
+        ...s.dashboardLayout,
+        kpis: nudgeById(s.dashboardLayout.kpis, id, direction, false)
+      }
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  toggleDashboardKpiVisibility: (id) =>
+    set((s) => {
+      const next = toggleKpiVisibility(s.dashboardLayout, id)
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  setDashboardKpis: (kpis) =>
+    set((s) => {
+      const next: DashboardLayoutConfig = {
+        ...s.dashboardLayout,
+        kpis: kpis.map((k) => ({ ...k }))
+      }
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  addDashboardSpacer: (span = 15) =>
+    set((s) => {
+      const next = addSpacerWidget(s.dashboardLayout, span)
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  removeDashboardSpacer: (id) =>
+    set((s) => {
+      const next = removeSpacerWidget(s.dashboardLayout, id)
+      savePersistedDashboardLayout(next)
+      return { dashboardLayout: next }
+    }),
+  setDashboardLayout: (layout) => {
+    savePersistedDashboardLayout(layout)
+    set({ dashboardLayout: layout })
+  },
+  resetDashboardLayout: () => {
+    const next = createDefaultDashboardLayout()
+    savePersistedDashboardLayout(next)
+    set({ dashboardLayout: next })
   }
 }))

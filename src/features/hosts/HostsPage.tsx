@@ -132,7 +132,7 @@ export const HostsPage: React.FC = () => {
       ]
 
   return (
-    <div className="p-6 space-y-6 max-w-4xl mx-auto">
+    <div className="p-6 space-y-6 dockyard-page-container-compact">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

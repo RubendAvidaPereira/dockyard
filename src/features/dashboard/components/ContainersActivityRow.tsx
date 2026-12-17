@@ -17,11 +17,15 @@ import { Badge, Button, PulsingDot } from '@/components/ui'
 interface ContainersActivityRowProps {
   containers: ContainerSummary[]
   latestStats: EngineStatsSnapshot | null
+  span?: number
+  maxItems?: number
 }
 
 export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
   containers,
-  latestStats
+  latestStats,
+  span = 60,
+  maxItems = 6
 }) => {
   const queryClient = useQueryClient()
   const { setActiveNav, openContainerDetail, addToast } = useAppStore()
@@ -50,8 +54,8 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
         if (filter === 'stopped') return c.state !== 'running'
         return true
       })
-      .slice(0, 6)
-  }, [containers, filter])
+      .slice(0, maxItems)
+  }, [containers, filter, maxItems])
 
   const runAction = async (
     c: ContainerSummary,
@@ -84,7 +88,7 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
   }
 
   return (
-    <div className="rounded-xl bg-surface border border-border p-4 flex flex-col min-w-0">
+    <div className="rounded-xl bg-surface border border-border p-4 flex flex-col min-w-0 h-full">
       {/* Active & Recent Containers */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2">
@@ -145,7 +149,7 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium text-primary truncate">{c.name}</span>
-                        {c.composeProject && (
+                        {c.composeProject && span >= 40 && (
                           <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded bg-elevated border border-border text-secondary truncate max-w-[140px]">
                             {c.composeProject}
                           </span>
@@ -161,7 +165,7 @@ export const ContainersActivityRow: React.FC<ContainersActivityRowProps> = ({
                   </button>
 
                   <div className="flex items-center gap-2.5 shrink-0">
-                    {c.status && (
+                    {c.status && span >= 60 && (
                       <span className="hidden md:inline text-[11px] text-secondary truncate max-w-[180px]">
                         {c.status}
                       </span>

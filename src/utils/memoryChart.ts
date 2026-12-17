@@ -6,7 +6,11 @@ export interface MemoryAxisScale {
 }
 
 const DEFAULT_FALLBACK_BYTES = 1024 * 1024 * 1024 // 1 GB
-const NICE_MULTIPLIERS = [1, 2, 2.5, 4, 5, 8, 10]
+const USAGE_HEADROOM_FACTOR = 1.15
+const NICE_MULTIPLIERS = [
+  1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192,
+  256, 320, 384, 512, 640, 768, 1024
+]
 const TICK_RATIOS = [0, 0.25, 0.5, 0.75, 1]
 
 function niceBinaryCeiling(bytes: number): number {
@@ -18,17 +22,15 @@ function niceBinaryCeiling(bytes: number): number {
   const unitBase = Math.pow(1024, unitExponent)
   const scaled = bytes / unitBase
 
-  const niceMultiplier =
-    NICE_MULTIPLIERS.find((multiplier) => scaled <= multiplier) ??
-    Math.ceil(scaled / 10) * 10
+  const niceMultiplier = NICE_MULTIPLIERS.find((multiplier) => scaled <= multiplier) ?? 1024
 
   return niceMultiplier * unitBase
 }
 
 /**
- * Computes the Y-axis domain and 5 evenly spaced tick values (in bytes)
- * for the Live Memory Usage chart, anchored to the engine's total RAM
- * when available or a clean binary-unit ceiling above observed usage.
+ * Computes a dynamic Y-axis domain and 5 evenly spaced tick values (in bytes)
+ * for the Live Memory Usage chart based on observed container memory usage
+ * with headroom, capped at engine RAM unless observed usage exceeds it.
  */
 export function computeMemoryAxisScale(
   memTotalBytes: number,
@@ -45,10 +47,15 @@ export function computeMemoryAxisScale(
   }
 
   let maxBytes: number
-  if (total > 0) {
-    maxBytes = Math.max(total, maxObserved)
-  } else if (maxObserved > 0) {
-    maxBytes = niceBinaryCeiling(maxObserved)
+  if (maxObserved > 0) {
+    const paddedCeiling = niceBinaryCeiling(maxObserved * USAGE_HEADROOM_FACTOR)
+    if (total > 0 && maxObserved <= total) {
+      maxBytes = Math.min(total, paddedCeiling)
+    } else {
+      maxBytes = paddedCeiling
+    }
+  } else if (total > 0) {
+    maxBytes = total
   } else {
     maxBytes = DEFAULT_FALLBACK_BYTES
   }

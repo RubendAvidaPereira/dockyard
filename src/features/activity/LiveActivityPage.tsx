@@ -71,7 +71,7 @@ export const LiveActivity: React.FC = () => {
   }, [recentEvents, typeFilter, search, containerNameById])
 
   return (
-    <div className="p-6 space-y-5 max-w-6xl mx-auto">
+    <div className="p-6 space-y-5 dockyard-page-container">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2.5">

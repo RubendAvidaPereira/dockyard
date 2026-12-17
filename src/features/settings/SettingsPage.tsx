@@ -300,7 +300,7 @@ export const Settings: React.FC = () => {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-3xl mx-auto">
+    <div className="p-6 space-y-6 dockyard-page-container-compact">
       <div>
         <h1 className="text-lg font-semibold text-primary">Settings</h1>
         <p className="text-xs text-secondary">

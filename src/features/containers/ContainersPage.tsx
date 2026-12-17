@@ -214,7 +214,7 @@ export const Containers: React.FC = () => {
   const filteredIds = useMemo(() => filtered.map((c) => c.id), [filtered])
 
   return (
-    <div className="p-6 space-y-5 max-w-6xl mx-auto">
+    <div className="p-6 space-y-5 dockyard-page-container">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-primary">Containers</h1>
