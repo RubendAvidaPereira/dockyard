@@ -1,11 +1,40 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { Download, Layers, Play, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
-import type { PullProgressEvent, RunContainerRequest } from '@/domain/types'
+import type { ImageSummary, PullProgressEvent, RunContainerRequest } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useEngineStatus, useImages } from '@/hooks/useDockerQueries'
 import { formatBytes, formatRelativeTime } from '@/utils/format'
+import {
+  compareBooleans,
+  compareNumbers,
+  compareStrings,
+  sortRows,
+  toggleSort,
+  type SortDirection,
+  type SortState
+} from '@/utils/tableSort'
 import { Badge, Button, EmptyState, Modal, PulsingDot } from '@/components/ui'
 import { BulkActionBar, SelectCheckbox, useMultiSelect } from '@/components/ui/MultiSelect'
+import { SortableHeader } from '@/components/ui/SortableHeader'
+
+type ImageSortKey = 'repoTag' | 'shortId' | 'status' | 'size' | 'created'
+
+const IMAGE_DEFAULT_SORT_DIR: Record<ImageSortKey, SortDirection> = {
+  repoTag: 'asc',
+  shortId: 'asc',
+  status: 'desc',
+  size: 'desc',
+  created: 'desc'
+}
+
+const IMAGE_COMPARATORS: Record<ImageSortKey, (a: ImageSummary, b: ImageSummary) => number> = {
+  repoTag: (a, b) =>
+    compareStrings(a.repoTags[0] ?? '<none>:<none>', b.repoTags[0] ?? '<none>:<none>'),
+  shortId: (a, b) => compareStrings(a.shortId, b.shortId),
+  status: (a, b) => compareBooleans(a.inUse, b.inUse),
+  size: (a, b) => compareNumbers(a.size, b.size),
+  created: (a, b) => compareNumbers(a.created, b.created)
+}
 
 export const Images: React.FC = () => {
   const { addToast, openContainerDetail } = useAppStore()
@@ -13,6 +42,7 @@ export const Images: React.FC = () => {
   const { data: images = [], refetch } = useImages(engineStatus?.connected ?? false)
 
   const [search, setSearch] = useState('')
+  const [sort, setSort] = useState<SortState<ImageSortKey> | null>(null)
   const [pullOpen, setPullOpen] = useState(false)
   const [pullRef, setPullRef] = useState('')
   const [pulling, setPulling] = useState(false)
@@ -55,12 +85,18 @@ export const Images: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return images
-    return images.filter(
-      (img) =>
-        img.repoTags.some((t) => t.toLowerCase().includes(q)) || img.shortId.includes(q)
-    )
-  }, [images, search])
+    const base = !q
+      ? images
+      : images.filter(
+          (img) =>
+            img.repoTags.some((t) => t.toLowerCase().includes(q)) || img.shortId.includes(q)
+        )
+    return sortRows(base, sort, IMAGE_COMPARATORS)
+  }, [images, search, sort])
+
+  const handleSort = (key: ImageSortKey): void => {
+    setSort((prev) => toggleSort(prev, key, IMAGE_DEFAULT_SORT_DIR[key]))
+  }
 
   const handlePull = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -229,11 +265,41 @@ export const Images: React.FC = () => {
                     ariaLabel="Select all images"
                   />
                 </th>
-                <th className="py-2.5 px-4 font-medium">Repository / Tag</th>
-                <th className="py-2.5 px-4 font-medium">ID</th>
-                <th className="py-2.5 px-4 font-medium">Status</th>
-                <th className="py-2.5 px-4 font-medium">Size</th>
-                <th className="py-2.5 px-4 font-medium">Created</th>
+                <SortableHeader
+                  label="Repository / Tag"
+                  sortKey="repoTag"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="ID"
+                  sortKey="shortId"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Status"
+                  sortKey="status"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Size"
+                  sortKey="size"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Created"
+                  sortKey="created"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
                 <th className="py-2.5 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>

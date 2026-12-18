@@ -10,11 +10,41 @@ import {
   Terminal,
   Trash2
 } from 'lucide-react'
+import type { VolumeSummary } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useEngineStatus, useVolumes } from '@/hooks/useDockerQueries'
 import { formatBytes, formatIsoDate } from '@/utils/format'
+import {
+  compareBooleans,
+  compareIsoDates,
+  compareNumbers,
+  compareStrings,
+  sortRows,
+  toggleSort,
+  type SortDirection,
+  type SortState
+} from '@/utils/tableSort'
 import { Badge, Button, EmptyState, Modal } from '@/components/ui'
 import { BulkActionBar, SelectCheckbox, useMultiSelect } from '@/components/ui/MultiSelect'
+import { SortableHeader } from '@/components/ui/SortableHeader'
+
+type VolumeSortKey = 'name' | 'driver' | 'status' | 'created'
+
+const VOLUME_DEFAULT_SORT_DIR: Record<VolumeSortKey, SortDirection> = {
+  name: 'asc',
+  driver: 'asc',
+  status: 'desc',
+  created: 'desc'
+}
+
+const VOLUME_COMPARATORS: Record<VolumeSortKey, (a: VolumeSummary, b: VolumeSummary) => number> = {
+  name: (a, b) => compareStrings(a.name, b.name),
+  driver: (a, b) => compareStrings(a.driver, b.driver),
+  status: (a, b) =>
+    compareBooleans(a.inUse, b.inUse) ||
+    compareNumbers(a.containersCount ?? 0, b.containersCount ?? 0),
+  created: (a, b) => compareIsoDates(a.createdAt, b.createdAt)
+}
 
 export const Volumes: React.FC = () => {
   const { addToast, openVolumeDetail } = useAppStore()
@@ -22,6 +52,7 @@ export const Volumes: React.FC = () => {
   const { data: volumes = [], refetch } = useVolumes(engineStatus?.connected ?? false)
 
   const [search, setSearch] = useState('')
+  const [sort, setSort] = useState<SortState<VolumeSortKey> | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newDriver, setNewDriver] = useState('local')
@@ -40,11 +71,17 @@ export const Volumes: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return volumes
-    return volumes.filter(
-      (v) => v.name.toLowerCase().includes(q) || v.driver.toLowerCase().includes(q)
-    )
-  }, [volumes, search])
+    const base = !q
+      ? volumes
+      : volumes.filter(
+          (v) => v.name.toLowerCase().includes(q) || v.driver.toLowerCase().includes(q)
+        )
+    return sortRows(base, sort, VOLUME_COMPARATORS)
+  }, [volumes, search, sort])
+
+  const handleSort = (key: VolumeSortKey): void => {
+    setSort((prev) => toggleSort(prev, key, VOLUME_DEFAULT_SORT_DIR[key]))
+  }
 
   const handleCreate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -177,10 +214,34 @@ export const Volumes: React.FC = () => {
                     ariaLabel="Select all volumes"
                   />
                 </th>
-                <th className="py-2.5 px-4 font-medium">Name</th>
-                <th className="py-2.5 px-4 font-medium">Driver</th>
-                <th className="py-2.5 px-4 font-medium">Status</th>
-                <th className="py-2.5 px-4 font-medium">Created</th>
+                <SortableHeader
+                  label="Name"
+                  sortKey="name"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Driver"
+                  sortKey="driver"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Status"
+                  sortKey="status"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Created"
+                  sortKey="created"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
                 <th className="py-2.5 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>

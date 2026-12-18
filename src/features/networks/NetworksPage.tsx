@@ -1,11 +1,38 @@
 import React, { useMemo, useState } from 'react'
 import { Eye, Network, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
+import type { NetworkSummary } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { useEngineStatus, useNetworks } from '@/hooks/useDockerQueries'
+import {
+  compareNumbers,
+  compareStrings,
+  sortRows,
+  toggleSort,
+  type SortDirection,
+  type SortState
+} from '@/utils/tableSort'
 import { Badge, Button, EmptyState, Modal } from '@/components/ui'
 import { BulkActionBar, SelectCheckbox, useMultiSelect } from '@/components/ui/MultiSelect'
+import { SortableHeader } from '@/components/ui/SortableHeader'
 
 const BUILTIN_NETWORKS = new Set(['bridge', 'host', 'none'])
+
+type NetworkSortKey = 'name' | 'driver' | 'subnet' | 'attached'
+
+const NETWORK_DEFAULT_SORT_DIR: Record<NetworkSortKey, SortDirection> = {
+  name: 'asc',
+  driver: 'asc',
+  subnet: 'asc',
+  attached: 'desc'
+}
+
+const NETWORK_COMPARATORS: Record<NetworkSortKey, (a: NetworkSummary, b: NetworkSummary) => number> =
+  {
+    name: (a, b) => compareStrings(a.name, b.name),
+    driver: (a, b) => compareStrings(`${a.driver} ${a.scope}`, `${b.driver} ${b.scope}`),
+    subnet: (a, b) => compareStrings(a.subnet, b.subnet),
+    attached: (a, b) => compareNumbers(a.containers.length, b.containers.length)
+  }
 
 export const Networks: React.FC = () => {
   const { addToast } = useAppStore()
@@ -13,6 +40,7 @@ export const Networks: React.FC = () => {
   const { data: networks = [], refetch } = useNetworks(engineStatus?.connected ?? false)
 
   const [search, setSearch] = useState('')
+  const [sort, setSort] = useState<SortState<NetworkSortKey> | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [name, setName] = useState('')
   const [driver, setDriver] = useState('bridge')
@@ -34,14 +62,20 @@ export const Networks: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q) return networks
-    return networks.filter(
-      (n) =>
-        n.name.toLowerCase().includes(q) ||
-        n.driver.toLowerCase().includes(q) ||
-        (n.subnet?.includes(q) ?? false)
-    )
-  }, [networks, search])
+    const base = !q
+      ? networks
+      : networks.filter(
+          (n) =>
+            n.name.toLowerCase().includes(q) ||
+            n.driver.toLowerCase().includes(q) ||
+            (n.subnet?.includes(q) ?? false)
+        )
+    return sortRows(base, sort, NETWORK_COMPARATORS)
+  }, [networks, search, sort])
+
+  const handleSort = (key: NetworkSortKey): void => {
+    setSort((prev) => toggleSort(prev, key, NETWORK_DEFAULT_SORT_DIR[key]))
+  }
 
   const handleCreate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -180,10 +214,34 @@ export const Networks: React.FC = () => {
                     ariaLabel="Select all removable networks"
                   />
                 </th>
-                <th className="py-2.5 px-4 font-medium">Name</th>
-                <th className="py-2.5 px-4 font-medium">Driver / Scope</th>
-                <th className="py-2.5 px-4 font-medium">Subnet</th>
-                <th className="py-2.5 px-4 font-medium">Attached</th>
+                <SortableHeader
+                  label="Name"
+                  sortKey="name"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Driver / Scope"
+                  sortKey="driver"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Subnet"
+                  sortKey="subnet"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
+                <SortableHeader
+                  label="Attached"
+                  sortKey="attached"
+                  sort={sort}
+                  onSort={handleSort}
+                  className="py-2.5 px-4"
+                />
                 <th className="py-2.5 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>

@@ -263,7 +263,7 @@ export const StatusFooter: React.FC = () => {
   return (
     <footer
       ref={footerRef}
-      className="h-7 shrink-0 bg-sidebar border-t border-border px-3 flex items-center justify-between gap-3 text-[11px] text-secondary select-none relative z-30 transition-colors"
+      className="h-7 shrink-0 bg-sidebar border-t border-border px-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 text-[11px] text-secondary select-none relative z-30 transition-colors"
     >
       {displayCommand && (
         <>
@@ -306,8 +306,8 @@ export const StatusFooter: React.FC = () => {
       )}
 
       {/* Left cluster: MCP Server + Docker Engine */}
-      <div className="flex items-center gap-1 min-w-0">
-        <div className="relative">
+      <div className="flex items-center gap-1 min-w-0 justify-self-start max-w-full">
+        <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setOpenPopover((prev) => (prev === 'mcp' ? null : 'mcp'))}
@@ -537,8 +537,9 @@ export const StatusFooter: React.FC = () => {
       </div>
 
       {/* Center: Active / Recently Completed Command Status */}
-      {displayCommand && (
-        <div className="relative z-20 flex items-center">
+      <div className="relative z-20 flex items-center justify-center min-w-0">
+        {displayCommand && (
+          <>
           <div
             role="status"
             aria-live="polite"
@@ -575,7 +576,7 @@ export const StatusFooter: React.FC = () => {
             )}
             <span className="truncate font-medium">{displayCommand.label}</span>
             {displayCommand.status === 'running' && displayCommand.progress !== undefined && (
-              <span className="font-mono text-[10px] text-accent shrink-0">
+              <span className="font-mono tabular-nums text-[10px] text-accent shrink-0">
                 {Math.round(displayCommand.progress)}%
               </span>
             )}
@@ -655,18 +656,19 @@ export const StatusFooter: React.FC = () => {
               </div>
             </div>
           )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
       {/* Right cluster: Container Health + Live Events + Disk Usage + Version */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1 min-w-0 justify-self-end max-w-full">
         {connected && (
           <>
             <button
               type="button"
               onClick={() => setActiveNav('containers')}
               title="View containers"
-              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors"
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors shrink-0"
             >
               <Box className="w-3 h-3 text-accent shrink-0" />
               <span>
@@ -684,14 +686,14 @@ export const StatusFooter: React.FC = () => {
               )}
             </button>
 
-            <div className={`relative ${displayCommand ? 'hidden xl:flex' : 'hidden lg:flex'}`}>
+            <div className={`relative shrink-0 ${displayCommand ? 'hidden xl:flex' : 'hidden lg:flex'}`}>
               <button
                 type="button"
                 onClick={() => setOpenPopover((prev) => (prev === 'events' ? null : 'events'))}
                 aria-expanded={openPopover === 'events'}
                 aria-haspopup="dialog"
                 title="Recent Docker events"
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors max-w-[230px] ${
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md transition-colors w-[175px] 2xl:w-[220px] justify-start ${
                   openPopover === 'events'
                     ? 'bg-elevated text-primary'
                     : 'hover:bg-elevated/80 hover:text-primary'
@@ -771,7 +773,7 @@ export const StatusFooter: React.FC = () => {
                 type="button"
                 onClick={() => setActiveNav('images')}
                 title={diskTooltip}
-                className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors"
+                className="hidden md:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md hover:bg-elevated/80 hover:text-primary transition-colors shrink-0"
               >
                 <HardDrive className="w-3 h-3 text-secondary shrink-0" />
                 <span>{formatBytes(diskUsage.totalSize)}</span>
@@ -788,7 +790,7 @@ export const StatusFooter: React.FC = () => {
           aria-pressed={terminalDrawerOpen}
           aria-label="Toggle Terminal"
           title={terminalDrawerOpen ? 'Hide Terminal (Ctrl+`)' : 'Open Terminal (Ctrl+`)'}
-          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors ${
+          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md transition-colors shrink-0 ${
             terminalDrawerOpen
               ? 'bg-accent-soft text-accent'
               : 'hover:bg-elevated/80 hover:text-primary'
@@ -807,7 +809,7 @@ export const StatusFooter: React.FC = () => {
           type="button"
           onClick={() => setActiveNav('settings')}
           title={`Dockyard v${appVersion} — Open Settings`}
-          className="font-mono text-[10px] text-muted hover:text-primary px-1.5 py-0.5 rounded-md hover:bg-elevated/80 transition-colors"
+          className="font-mono text-[10px] text-muted hover:text-primary px-1.5 py-0.5 rounded-md hover:bg-elevated/80 transition-colors shrink-0"
         >
           v{appVersion}
         </button>

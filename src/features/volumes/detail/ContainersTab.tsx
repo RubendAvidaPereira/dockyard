@@ -1,8 +1,36 @@
-import React from 'react'
+import React, { useMemo, useState } from 'react'
 import { Box, FolderTree, Terminal } from 'lucide-react'
 import type { VolumeContainerRef } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
+import {
+  compareBooleans,
+  compareStrings,
+  sortRows,
+  toggleSort,
+  type SortDirection,
+  type SortState
+} from '@/utils/tableSort'
 import { Badge, Button, EmptyState } from '@/components/ui'
+import { SortableHeader } from '@/components/ui/SortableHeader'
+
+type ContainerSortKey = 'name' | 'state' | 'destination' | 'mode'
+
+const CONTAINER_DEFAULT_SORT_DIR: Record<ContainerSortKey, SortDirection> = {
+  name: 'asc',
+  state: 'asc',
+  destination: 'asc',
+  mode: 'desc'
+}
+
+const CONTAINER_COMPARATORS: Record<
+  ContainerSortKey,
+  (a: VolumeContainerRef, b: VolumeContainerRef) => number
+> = {
+  name: (a, b) => compareStrings(a.name, b.name),
+  state: (a, b) => compareStrings(a.state, b.state),
+  destination: (a, b) => compareStrings(a.destination, b.destination),
+  mode: (a, b) => compareBooleans(a.rw, b.rw)
+}
 
 interface ContainersTabProps {
   containers: VolumeContainerRef[]
@@ -10,6 +38,16 @@ interface ContainersTabProps {
 
 export const ContainersTab: React.FC<ContainersTabProps> = ({ containers }) => {
   const { openContainerDetail, openContainerFiles, openContainerTerminal } = useAppStore()
+  const [sort, setSort] = useState<SortState<ContainerSortKey> | null>(null)
+
+  const sortedContainers = useMemo(
+    () => sortRows(containers, sort, CONTAINER_COMPARATORS),
+    [containers, sort]
+  )
+
+  const handleSort = (key: ContainerSortKey): void => {
+    setSort((prev) => toggleSort(prev, key, CONTAINER_DEFAULT_SORT_DIR[key]))
+  }
 
   if (containers.length === 0) {
     return (
@@ -29,15 +67,39 @@ export const ContainersTab: React.FC<ContainersTabProps> = ({ containers }) => {
         <table className="w-full text-left border-collapse text-xs">
           <thead>
             <tr className="bg-sidebar/60 border-b border-border text-secondary">
-              <th className="py-2.5 px-4 font-medium">Container</th>
-              <th className="py-2.5 px-4 font-medium">State</th>
-              <th className="py-2.5 px-4 font-medium">Mount Destination</th>
-              <th className="py-2.5 px-4 font-medium">Mode</th>
+              <SortableHeader
+                label="Container"
+                sortKey="name"
+                sort={sort}
+                onSort={handleSort}
+                className="py-2.5 px-4"
+              />
+              <SortableHeader
+                label="State"
+                sortKey="state"
+                sort={sort}
+                onSort={handleSort}
+                className="py-2.5 px-4"
+              />
+              <SortableHeader
+                label="Mount Destination"
+                sortKey="destination"
+                sort={sort}
+                onSort={handleSort}
+                className="py-2.5 px-4"
+              />
+              <SortableHeader
+                label="Mode"
+                sortKey="mode"
+                sort={sort}
+                onSort={handleSort}
+                className="py-2.5 px-4"
+              />
               <th className="py-2.5 px-4 font-medium text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {containers.map((c) => (
+            {sortedContainers.map((c) => (
               <tr key={c.id} className="hover:bg-elevated/35 transition-colors">
                 <td
                   className="py-3 px-4 cursor-pointer"

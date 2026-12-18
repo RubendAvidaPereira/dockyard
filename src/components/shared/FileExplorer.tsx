@@ -33,7 +33,30 @@ import type {
 import { useAppStore } from '@/app/store/appStore'
 import { useSettings } from '@/hooks/useDockerQueries'
 import { formatBytes } from '@/utils/format'
+import {
+  compareNumbers,
+  compareStrings,
+  sortRows,
+  toggleSort,
+  type SortDirection,
+  type SortState
+} from '@/utils/tableSort'
 import { Badge, Button, Modal, PulsingDot } from '@/components/ui'
+import { SortableHeader } from '@/components/ui/SortableHeader'
+
+type FileSortKey = 'name' | 'size' | 'mode'
+
+const FILE_DEFAULT_SORT_DIR: Record<FileSortKey, SortDirection> = {
+  name: 'asc',
+  size: 'desc',
+  mode: 'asc'
+}
+
+const FILE_COMPARATORS: Record<FileSortKey, (a: FsEntry, b: FsEntry) => number> = {
+  name: (a, b) => compareStrings(a.name, b.name),
+  size: (a, b) => compareNumbers(a.size, b.size) || compareStrings(a.name, b.name),
+  mode: (a, b) => compareStrings(a.mode, b.mode) || compareStrings(a.name, b.name)
+}
 
 export interface FileExplorerProps {
   rootLabel: string
@@ -104,6 +127,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
+  const [sort, setSort] = useState<SortState<FileSortKey> | null>(null)
 
   const [selectedEntry, setSelectedEntry] = useState<FsEntry | null>(null)
   const [fileData, setFileData] = useState<FsReadFileResult | null>(null)
@@ -296,9 +320,13 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const filteredEntries = useMemo(() => {
     const entries = listResult?.entries ?? []
     const q = filter.trim().toLowerCase()
-    if (!q) return entries
-    return entries.filter((e) => e.name.toLowerCase().includes(q))
-  }, [listResult, filter])
+    const base = !q ? entries : entries.filter((e) => e.name.toLowerCase().includes(q))
+    return sortRows(base, sort, FILE_COMPARATORS)
+  }, [listResult, filter, sort])
+
+  const handleSort = (key: FileSortKey): void => {
+    setSort((prev) => toggleSort(prev, key, FILE_DEFAULT_SORT_DIR[key]))
+  }
 
   const redactedPreview = useMemo(() => {
     if (!fileData || fileData.isBinary) {
@@ -439,9 +467,27 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             <table className="w-full text-left border-collapse text-xs">
               <thead className="sticky top-0 bg-sidebar/90 backdrop-blur border-b border-border text-secondary z-10">
                 <tr>
-                  <th className="py-2 px-3 font-medium">Name</th>
-                  <th className="py-2 px-3 font-medium w-24">Size</th>
-                  <th className="py-2 px-3 font-medium w-28 hidden md:table-cell">Mode</th>
+                  <SortableHeader
+                    label="Name"
+                    sortKey="name"
+                    sort={sort}
+                    onSort={handleSort}
+                    className="py-2 px-3"
+                  />
+                  <SortableHeader
+                    label="Size"
+                    sortKey="size"
+                    sort={sort}
+                    onSort={handleSort}
+                    className="py-2 px-3 w-24"
+                  />
+                  <SortableHeader
+                    label="Mode"
+                    sortKey="mode"
+                    sort={sort}
+                    onSort={handleSort}
+                    className="py-2 px-3 w-28 hidden md:table-cell"
+                  />
                   <th className="py-2 px-3 font-medium text-right w-28">Actions</th>
                 </tr>
               </thead>
