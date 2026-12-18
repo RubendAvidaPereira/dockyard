@@ -1,6 +1,6 @@
 use bollard::query_parameters::{
     ListContainersOptions, PruneContainersOptions, PruneImagesOptions, PruneNetworksOptions,
-    PruneVolumesOptions, StatsOptions,
+    StatsOptions,
 };
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -186,15 +186,18 @@ pub async fn prune_system(
         img_filters.insert("dangling".to_string(), vec!["false".to_string()]);
     }
 
-    let (c_res, i_res, n_res) = tokio::join!(
-        docker.prune_containers(None::<PruneContainersOptions>),
+    let c_res = docker
+        .prune_containers(None::<PruneContainersOptions>)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let (i_res, n_res) = tokio::join!(
         docker.prune_images(Some(PruneImagesOptions {
             filters: Some(img_filters),
         })),
         docker.prune_networks(None::<PruneNetworksOptions>),
     );
 
-    let c_res = c_res.map_err(|e| e.to_string())?;
     let i_res = i_res.map_err(|e| e.to_string())?;
     let n_res = n_res.map_err(|e| e.to_string())?;
 
@@ -212,10 +215,7 @@ pub async fn prune_system(
     };
 
     let volumes = if include_volumes {
-        let v_res = docker
-            .prune_volumes(None::<PruneVolumesOptions>)
-            .await
-            .map_err(|e| e.to_string())?;
+        let v_res = crate::services::volumes::prune_all_unused_volumes(&docker).await?;
         Some(PruneResult {
             space_reclaimed: v_res.space_reclaimed.unwrap_or(0).max(0) as u64,
             deleted_count: v_res.volumes_deleted.map(|v| v.len()).unwrap_or(0),

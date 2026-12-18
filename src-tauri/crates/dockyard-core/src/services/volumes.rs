@@ -138,15 +138,59 @@ pub async fn remove_volume(
         .map_err(|e| e.to_string())
 }
 
+fn prune_all_volumes_options() -> PruneVolumesOptions {
+    let mut filters = HashMap::new();
+    filters.insert("all".to_string(), vec!["true".to_string()]);
+    PruneVolumesOptions {
+        filters: Some(filters),
+    }
+}
+
+fn is_invalid_all_volume_filter_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    lower.contains("invalid filter") && lower.contains("all")
+}
+
+pub(crate) async fn prune_all_unused_volumes(
+    docker: &bollard::Docker,
+) -> Result<bollard::models::VolumePruneResponse, String> {
+    match docker.prune_volumes(Some(prune_all_volumes_options())).await {
+        Ok(res) => Ok(res),
+        Err(err) if is_invalid_all_volume_filter_error(&err.to_string()) => docker
+            .prune_volumes(None::<PruneVolumesOptions>)
+            .await
+            .map_err(|e| e.to_string()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 pub async fn prune_volumes(mgr: &DockerClientManager) -> Result<PruneResult, String> {
-    let res = mgr
-        .get_client()
-        .await?
-        .prune_volumes(None::<PruneVolumesOptions>)
-        .await
-        .map_err(|e| e.to_string())?;
+    let docker = mgr.get_client().await?;
+    let res = prune_all_unused_volumes(&docker).await?;
     Ok(PruneResult {
         space_reclaimed: res.space_reclaimed.unwrap_or(0).max(0) as u64,
         deleted_count: res.volumes_deleted.map(|v| v.len()).unwrap_or(0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_all_volumes_options_sets_all_true() {
+        let options = prune_all_volumes_options();
+        let filters = options.filters.expect("filters should be set");
+        assert_eq!(filters.get("all"), Some(&vec!["true".to_string()]));
+    }
+
+    #[test]
+    fn detects_invalid_all_volume_filter_error() {
+        assert!(is_invalid_all_volume_filter_error("Invalid filter 'all'"));
+        assert!(is_invalid_all_volume_filter_error(
+            "Docker responded with status code 400 Bad Request: invalid filter 'all'"
+        ));
+        assert!(!is_invalid_all_volume_filter_error("volume is in use"));
+        assert!(!is_invalid_all_volume_filter_error("Invalid filter 'label'"));
+    }
 }

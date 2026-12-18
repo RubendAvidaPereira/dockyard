@@ -592,7 +592,7 @@ export function createTauriHarborApi(): HarborApi {
         {
           runningLabel: 'Pruning unused volumes...',
           completedLabel: (res) =>
-            `Unused volumes pruned (${formatBytes(res.spaceReclaimed)} reclaimed)`
+            `Pruned ${res.deletedCount} unused volume(s) (${formatBytes(res.spaceReclaimed)} reclaimed)`
         },
         async () => {
           const res = await invoke<PruneResult>('volumes_prune')

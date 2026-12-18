@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   ExternalLink,
   Eye,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react'
 import type { VolumeSummary } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
-import { useEngineStatus, useVolumes } from '@/hooks/useDockerQueries'
+import { queryKeys, useEngineStatus, useVolumes } from '@/hooks/useDockerQueries'
 import { formatBytes, formatIsoDate } from '@/utils/format'
 import {
   compareBooleans,
@@ -48,6 +49,7 @@ const VOLUME_COMPARATORS: Record<VolumeSortKey, (a: VolumeSummary, b: VolumeSumm
 
 export const Volumes: React.FC = () => {
   const { addToast, openVolumeDetail } = useAppStore()
+  const queryClient = useQueryClient()
   const { data: engineStatus } = useEngineStatus()
   const { data: volumes = [], refetch } = useVolumes(engineStatus?.connected ?? false)
 
@@ -105,9 +107,13 @@ export const Volumes: React.FC = () => {
     try {
       const res = await window.harbor.pruneVolumes()
       await refetch()
+      void queryClient.invalidateQueries({ queryKey: queryKeys.diskUsage })
       addToast({
         title: 'Unused volumes pruned',
-        description: `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+        description:
+          res.deletedCount === 0
+            ? 'No unused volumes to prune'
+            : `Removed ${res.deletedCount} volume(s) · Reclaimed ${formatBytes(res.spaceReclaimed)}`,
         variant: 'success'
       })
     } catch (err) {

@@ -3,7 +3,7 @@ use bollard::query_parameters::{
     RemoveImageOptions, TagImageOptions,
 };
 use futures_util::StreamExt;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::infrastructure::docker_client::DockerClientManager;
 use crate::services::tasks::CancelToken;
@@ -247,15 +247,35 @@ pub async fn tag_image(
         .map_err(|e| e.to_string())
 }
 
+fn prune_unused_images_options() -> PruneImagesOptions {
+    let mut filters = HashMap::new();
+    filters.insert("dangling".to_string(), vec!["false".to_string()]);
+    PruneImagesOptions {
+        filters: Some(filters),
+    }
+}
+
 pub async fn prune_images(mgr: &DockerClientManager) -> Result<PruneResult, String> {
     let res = mgr
         .get_client()
         .await?
-        .prune_images(None::<PruneImagesOptions>)
+        .prune_images(Some(prune_unused_images_options()))
         .await
         .map_err(|e| e.to_string())?;
     Ok(PruneResult {
         space_reclaimed: res.space_reclaimed.unwrap_or(0).max(0) as u64,
         deleted_count: res.images_deleted.map(|v| v.len()).unwrap_or(0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_unused_images_options_sets_dangling_false() {
+        let options = prune_unused_images_options();
+        let filters = options.filters.expect("filters should be set");
+        assert_eq!(filters.get("dangling"), Some(&vec!["false".to_string()]));
+    }
 }

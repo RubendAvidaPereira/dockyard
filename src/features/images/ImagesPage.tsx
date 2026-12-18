@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Download, Layers, Play, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import type { ImageSummary, PullProgressEvent, RunContainerRequest } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
-import { useEngineStatus, useImages } from '@/hooks/useDockerQueries'
+import { queryKeys, useEngineStatus, useImages } from '@/hooks/useDockerQueries'
 import { formatBytes, formatRelativeTime } from '@/utils/format'
 import {
   compareBooleans,
@@ -38,6 +39,7 @@ const IMAGE_COMPARATORS: Record<ImageSortKey, (a: ImageSummary, b: ImageSummary)
 
 export const Images: React.FC = () => {
   const { addToast, openContainerDetail } = useAppStore()
+  const queryClient = useQueryClient()
   const { data: engineStatus } = useEngineStatus()
   const { data: images = [], refetch } = useImages(engineStatus?.connected ?? false)
 
@@ -152,9 +154,13 @@ export const Images: React.FC = () => {
     try {
       const res = await window.harbor.pruneImages()
       await refetch()
+      void queryClient.invalidateQueries({ queryKey: queryKeys.diskUsage })
       addToast({
         title: 'Unused images pruned',
-        description: `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+        description:
+          res.deletedCount === 0 && res.spaceReclaimed === 0
+            ? 'No unused images to prune'
+            : `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
         variant: 'success'
       })
     } catch (err) {

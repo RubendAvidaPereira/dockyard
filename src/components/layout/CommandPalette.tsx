@@ -306,7 +306,10 @@ export const CommandPalette: React.FC = () => {
                   ])
                   addToast({
                     title: 'Unused images pruned',
-                    description: `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+                    description:
+                      res.deletedCount === 0 && res.spaceReclaimed === 0
+                        ? 'No unused images to prune'
+                        : `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
                     variant: 'success'
                   })
                 })
@@ -362,7 +365,10 @@ export const CommandPalette: React.FC = () => {
                   ])
                   addToast({
                     title: 'Unused volumes pruned',
-                    description: `Reclaimed ${formatBytes(res.spaceReclaimed)}`,
+                    description:
+                      res.deletedCount === 0
+                        ? 'No unused volumes to prune'
+                        : `Removed ${res.deletedCount} volume(s) · Reclaimed ${formatBytes(res.spaceReclaimed)}`,
                     variant: 'success'
                   })
                 })
