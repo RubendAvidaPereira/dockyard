@@ -407,6 +407,8 @@ mod tests {
             endpoint: "wsl://Ubuntu/var/run/docker.sock".into(),
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         };
         let inv = build_compose_invocation(
             &status,
@@ -449,6 +451,8 @@ mod tests {
             endpoint: "ssh://deploy@vps.example.com".into(),
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         };
         let inv = build_compose_invocation(
             &status,

@@ -209,13 +209,19 @@ export const CommandPalette: React.FC = () => {
           })
           .then((next) => {
             void queryClient.invalidateQueries({ queryKey: queryKeys.engineStatus })
-            addToast({
-              title: next.connected ? 'Engine switched' : 'Connection failed',
-              description: next.connected
-                ? `Connected to ${next.targetLabel}`
-                : next.error || 'Could not reach SSH Docker Engine',
-              variant: next.connected ? 'success' : 'warning'
-            })
+            if (next.connected) {
+              addToast({
+                title: 'Engine switched',
+                description: `Connected to ${next.targetLabel}`,
+                variant: 'success'
+              })
+            } else if (!next.sshPassphraseRequired) {
+              addToast({
+                title: 'Connection failed',
+                description: next.error || 'Could not reach SSH Docker Engine',
+                variant: 'warning'
+              })
+            }
           })
           .catch((err) =>
             addToast({

@@ -170,7 +170,7 @@ export const Titlebar: React.FC = () => {
           description: `Connected to ${next.targetLabel}`,
           variant: 'success'
         })
-      } else {
+      } else if (!next.sshPassphraseRequired) {
         addToast({
           title: 'Connection failed',
           description: next.error || 'Could not reach selected Docker Engine',

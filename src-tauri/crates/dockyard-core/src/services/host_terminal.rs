@@ -7,6 +7,7 @@ use crate::config::settings::load_settings;
 use crate::config::ssh_secrets;
 use crate::infrastructure::ssh::{
     build_ssh_interactive_args, find_ssh_binary, parse_ssh_url, ssh_askpass_env_vars,
+    ssh_passphrase_askpass_env_vars,
 };
 use dockyard_domain::{
     HostShellKind, HostShellProfile, HostTerminalStartOptions, HostTerminalStartResult,
@@ -206,6 +207,39 @@ pub fn build_host_shell_program_and_args(
     }
 }
 
+/// Resolves askpass environment variables for SSH host terminal profiles
+/// using the provided password and key-passphrase lookup functions.
+pub fn resolve_host_shell_ssh_env_with_lookups<FPass, FPassphrase>(
+    profile: &HostShellProfile,
+    lookup_password: FPass,
+    lookup_passphrase: FPassphrase,
+) -> Vec<(&'static str, String)>
+where
+    FPass: FnOnce(&str) -> Option<String>,
+    FPassphrase: FnOnce(&str) -> Option<String>,
+{
+    if profile.kind != HostShellKind::Ssh {
+        return Vec::new();
+    }
+    let Some(target_id) = profile.ssh_target_id.as_deref() else {
+        return Vec::new();
+    };
+    match profile.ssh_auth_method {
+        Some(SshAuthMethod::Password) => {
+            let Some(password) = lookup_password(target_id) else {
+                return Vec::new();
+            };
+            ssh_askpass_env_vars(&password).unwrap_or_default()
+        }
+        Some(SshAuthMethod::Key) | None => {
+            let Some(passphrase) = lookup_passphrase(target_id) else {
+                return Vec::new();
+            };
+            ssh_passphrase_askpass_env_vars(&passphrase).unwrap_or_default()
+        }
+    }
+}
+
 /// Resolves askpass environment variables for password-authenticated SSH host terminal profiles
 /// using the provided password lookup function.
 pub fn resolve_host_shell_ssh_env_with<F>(
@@ -215,24 +249,17 @@ pub fn resolve_host_shell_ssh_env_with<F>(
 where
     F: FnOnce(&str) -> Option<String>,
 {
-    if profile.kind != HostShellKind::Ssh
-        || profile.ssh_auth_method != Some(SshAuthMethod::Password)
-    {
-        return Vec::new();
-    }
-    let Some(target_id) = profile.ssh_target_id.as_deref() else {
-        return Vec::new();
-    };
-    let Some(password) = lookup_password(target_id) else {
-        return Vec::new();
-    };
-    ssh_askpass_env_vars(&password).unwrap_or_default()
+    resolve_host_shell_ssh_env_with_lookups(profile, lookup_password, |_| None)
 }
 
-/// Resolves askpass environment variables for password-authenticated SSH host terminal profiles
-/// when a password is stored in `ssh_secrets`.
+/// Resolves askpass environment variables for password- or passphrase-protected SSH host terminal
+/// profiles when a secret is stored in `ssh_secrets`.
 pub fn resolve_host_shell_ssh_env(profile: &HostShellProfile) -> Vec<(&'static str, String)> {
-    resolve_host_shell_ssh_env_with(profile, ssh_secrets::get_password)
+    resolve_host_shell_ssh_env_with_lookups(
+        profile,
+        ssh_secrets::get_password,
+        ssh_secrets::get_passphrase,
+    )
 }
 
 pub fn build_host_shell_command(profile: &HostShellProfile, cwd: Option<&str>) -> CommandBuilder {
@@ -883,6 +910,21 @@ PRETTY_NAME="Ubuntu 24.04.1 LTS"
             resolve_host_shell_ssh_env_with(&key_profile, |_| Some("s3cr3t-pw".to_string()))
                 .is_empty()
         );
+
+        // Key-authenticated profiles receive passphrase askpass env vars only when a passphrase is stored.
+        let pp_env = resolve_host_shell_ssh_env_with_lookups(
+            &key_profile,
+            |_| Some("ignored-pw".to_string()),
+            |id| {
+                assert_eq!(id, target_id);
+                Some("my-key-pp".to_string())
+            },
+        );
+        assert!(pp_env.iter().any(|(k, v)| *k == "SSH_ASKPASS_REQUIRE" && v == "force"));
+        assert!(pp_env.iter().any(|(k, v)| *k == "DOCKYARD_SSH_ASKPASS" && v == "1"));
+        assert!(pp_env.iter().any(|(k, v)| *k == "DOCKYARD_SSH_ASKPASS_MODE" && v == "passphrase"));
+        assert!(pp_env.iter().any(|(k, v)| *k == "DOCKYARD_SSH_PASSPHRASE" && v == "my-key-pp"));
+        assert!(!pp_env.iter().any(|(k, _)| *k == "DOCKYARD_SSH_PASSWORD"));
     }
 
     #[tokio::test]

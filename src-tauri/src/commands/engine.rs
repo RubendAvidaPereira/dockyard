@@ -101,6 +101,20 @@ pub async fn engine_ssh_clear_password(target_id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
+pub async fn engine_ssh_set_passphrase(
+    target_id: String,
+    passphrase: String,
+    remember: bool,
+) -> Result<(), String> {
+    ssh_secrets::set_passphrase(&target_id, &passphrase, remember)
+}
+
+#[tauri::command]
+pub async fn engine_ssh_clear_passphrase(target_id: String) -> Result<(), String> {
+    ssh_secrets::delete_passphrase(&target_id)
+}
+
+#[tauri::command]
 pub async fn engine_daemon_config_get(
     state: State<'_, AppState>,
     wsl_distro: Option<String>,

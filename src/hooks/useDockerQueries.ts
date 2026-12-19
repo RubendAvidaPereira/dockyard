@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { DockerEngineStatus } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
@@ -152,6 +152,7 @@ export function useHostShellProfiles() {
 
 export function useDockerEventsSubscription(): void {
   const queryClient = useQueryClient()
+  const lastPromptedRef = useRef<string | null>(null)
 
   useEffect(() => {
     const unsubEvent = window.harbor.onDockerEvent((evt) => {
@@ -185,6 +186,45 @@ export function useDockerEventsSubscription(): void {
       queryClient.invalidateQueries({ queryKey: queryKeys.images })
       queryClient.invalidateQueries({ queryKey: queryKeys.volumes })
       queryClient.invalidateQueries({ queryKey: queryKeys.networks })
+
+      if (status.connected || status.connecting) {
+        lastPromptedRef.current = null
+        return
+      }
+      if (status.sshPassphraseRequired) {
+        const promptKey = `${status.sshTargetId ?? ''}|${status.endpoint}|${status.sshKeyPath ?? ''}`
+        const store = useAppStore.getState()
+        if (!store.sshPassphrasePrompt && lastPromptedRef.current !== promptKey) {
+          lastPromptedRef.current = promptKey
+          void window.harbor
+            .getSettings()
+            .then((settings) => {
+              const latestStore = useAppStore.getState()
+              if (latestStore.sshPassphrasePrompt) return
+              const saved = status.sshTargetId
+                ? settings.sshTargets?.find((t) => t.id === status.sshTargetId)
+                : undefined
+              latestStore.openSshPassphrasePrompt({
+                mode: 'connect',
+                targetId: saved?.id ?? status.sshTargetId,
+                targetLabel: saved?.name ?? status.targetLabel.replace(/\s*\(Offline\)$/, ''),
+                url: saved?.url ?? (status.endpoint || settings.connection.sshHost || settings.connection.customHost || ''),
+                keyPath: status.sshKeyPath,
+                connectionConfig: saved
+                  ? {
+                      mode: 'ssh',
+                      sshTargetId: saved.id,
+                      sshHost: saved.url,
+                      sshAuthMethod: saved.authMethod ?? 'key',
+                      sshIdentityFile: saved.identityFile,
+                      sshRemoteSocket: saved.remoteSocket
+                    }
+                  : { ...settings.connection, sshPassphrase: undefined }
+              })
+            })
+            .catch(() => {})
+        }
+      }
     })
 
     const unsubStackOp = window.harbor.onStackOpStatus((evt) => {

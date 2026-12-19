@@ -34,6 +34,8 @@ pub struct SshEngineTarget {
     pub remote_socket: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_saved_password: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_saved_passphrase: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,8 @@ pub struct SshTargetTestRequest {
     pub identity_file: Option<String>,
     pub remote_socket: Option<String>,
     pub password: Option<String>,
+    #[serde(default)]
+    pub passphrase: Option<String>,
     pub target_id: Option<String>,
 }
 
@@ -78,6 +82,10 @@ pub struct SshTargetTestResult {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passphrase_required: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -100,6 +108,8 @@ pub struct DockerConnectionConfig {
     pub ssh_remote_socket: Option<String>,
     #[serde(default, skip_serializing)]
     pub ssh_password: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub ssh_passphrase: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -158,6 +168,10 @@ pub struct DockerEngineStatus {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_passphrase_required: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_key_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

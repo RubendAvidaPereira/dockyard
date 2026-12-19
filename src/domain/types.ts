@@ -17,6 +17,7 @@ export interface SshEngineTarget {
   identityFile?: string
   remoteSocket?: string
   hasSavedPassword?: boolean
+  hasSavedPassphrase?: boolean
 }
 
 export interface SshConfigHostInfo {
@@ -33,6 +34,7 @@ export interface SshTargetTestRequest {
   identityFile?: string
   remoteSocket?: string
   password?: string
+  passphrase?: string
   targetId?: string
 }
 
@@ -44,6 +46,8 @@ export interface SshTargetTestResult {
   resolvedEndpoint?: string
   error?: string
   hint?: string
+  passphraseRequired?: boolean
+  keyPath?: string
 }
 
 export interface DockerConnectionConfig {
@@ -56,6 +60,7 @@ export interface DockerConnectionConfig {
   sshIdentityFile?: string
   sshRemoteSocket?: string
   sshPassword?: string
+  sshPassphrase?: string
 }
 
 export interface WslDistroInfo {
@@ -77,6 +82,8 @@ export interface DockerEngineStatus {
   endpoint: string
   error?: string
   hint?: string
+  sshPassphraseRequired?: boolean
+  sshKeyPath?: string
 }
 
 export type DaemonConfigTargetKind =
@@ -974,12 +981,17 @@ export interface HarborApi {
   getSystemInfo: () => Promise<SystemInfo>
   getDiskUsage: () => Promise<SystemDiskUsage>
   getEngineStatsSnapshot: () => Promise<EngineStatsSnapshot>
-  switchEngine: (config: DockerConnectionConfig) => Promise<DockerEngineStatus>
+  switchEngine: (
+    config: DockerConnectionConfig,
+    opts?: { suppressPassphrasePrompt?: boolean }
+  ) => Promise<DockerEngineStatus>
   listWslDistros: () => Promise<WslDistroInfo[]>
   listSshConfigHosts: () => Promise<SshConfigHostInfo[]>
   testSshTarget: (req: SshTargetTestRequest) => Promise<SshTargetTestResult>
   setSshTargetPassword: (targetId: string, password: string, remember: boolean) => Promise<void>
   clearSshTargetPassword: (targetId: string) => Promise<void>
+  setSshTargetPassphrase: (targetId: string, passphrase: string, remember: boolean) => Promise<void>
+  clearSshTargetPassphrase: (targetId: string) => Promise<void>
   getDaemonConfig: (wslDistro?: string) => Promise<DaemonConfigInfo>
   saveDaemonConfig: (req: SaveDaemonConfigRequest) => Promise<SaveDaemonConfigResult>
   restartDaemon: (wslDistro?: string) => Promise<RestartDaemonResult>

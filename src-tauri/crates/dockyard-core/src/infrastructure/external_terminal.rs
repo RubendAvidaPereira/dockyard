@@ -469,6 +469,8 @@ mod tests {
             endpoint: "wsl://Ubuntu/var/run/docker.sock".into(),
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         };
         let req = ExternalTerminalRequest {
             target: "container".into(),
@@ -502,6 +504,8 @@ mod tests {
             endpoint: "//./pipe/docker_engine".into(),
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         }
     }
 
@@ -571,6 +575,8 @@ mod tests {
             endpoint: "ssh://deploy@vps.example.com:2222/run/user/1000/docker.sock".into(),
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         };
         let spec = parse_ssh_url(&status.endpoint, Some("/keys/prod"), None).unwrap();
         let req = ExternalTerminalRequest {

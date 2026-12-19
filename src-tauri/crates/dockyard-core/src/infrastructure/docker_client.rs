@@ -13,8 +13,8 @@ use tokio::time::{Duration, sleep};
 use crate::config::settings::load_settings;
 use crate::config::ssh_secrets;
 use crate::infrastructure::ssh::{
-    SshDockerBridge, SshTargetSpec, is_forwarding_prohibited, is_ssh_url, parse_ssh_url,
-    ssh_error_hint,
+    SshDockerBridge, SshTargetSpec, detect_passphrase_required, is_forwarding_prohibited,
+    is_ssh_url, parse_ssh_url, ssh_error_hint,
 };
 #[cfg(target_os = "windows")]
 use crate::infrastructure::wsl::{list_wsl_distros, rank_wsl_candidates};
@@ -187,6 +187,8 @@ impl DockerClientManager {
                 endpoint: String::new(),
                 error: None,
                 hint: None,
+                ssh_passphrase_required: None,
+                ssh_key_path: None,
             })),
             recent_events: Arc::new(RwLock::new(VecDeque::with_capacity(200))),
             last_config: Arc::new(RwLock::new(None)),
@@ -325,6 +327,8 @@ impl DockerClientManager {
             endpoint,
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         };
         *self.status.write().await = next.clone();
         let _ = self.status_tx.send(next);
@@ -335,6 +339,18 @@ impl DockerClientManager {
         config: &DockerConnectionConfig,
         error: String,
         hint: Option<String>,
+    ) -> DockerEngineStatus {
+        self.set_disconnected_with_ssh_auth(config, error, hint, None, None)
+            .await
+    }
+
+    async fn set_disconnected_with_ssh_auth(
+        &self,
+        config: &DockerConnectionConfig,
+        error: String,
+        hint: Option<String>,
+        ssh_passphrase_required: Option<bool>,
+        ssh_key_path: Option<String>,
     ) -> DockerEngineStatus {
         *self.docker.write().await = None;
         let target_label = match config.mode {
@@ -363,6 +379,8 @@ impl DockerClientManager {
             endpoint,
             error: Some(error),
             hint,
+            ssh_passphrase_required,
+            ssh_key_path,
         };
         *self.status.write().await = next.clone();
         let _ = self.status_tx.send(next.clone());
@@ -465,12 +483,19 @@ impl DockerClientManager {
                     });
                     if let Some(target) = saved_target {
                         let auth_method = config.ssh_auth_method.unwrap_or(target.auth_method);
-                        let password = config
-                            .ssh_password
-                            .clone()
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| ssh_secrets::get_password(&target.id));
-                        if auth_method == SshAuthMethod::Password && password.is_none() {
+                        let secret = match auth_method {
+                            SshAuthMethod::Password => config
+                                .ssh_password
+                                .clone()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| ssh_secrets::get_password(&target.id)),
+                            SshAuthMethod::Key => config
+                                .ssh_passphrase
+                                .clone()
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| ssh_secrets::get_passphrase(&target.id)),
+                        };
+                        if auth_method == SshAuthMethod::Password && secret.is_none() {
                             self.set_disconnected(
                                 &config,
                                 "No password stored for this SSH target.".to_string(),
@@ -485,7 +510,7 @@ impl DockerClientManager {
                                 &target.url,
                                 auth_method,
                                 identity.as_deref(),
-                                password,
+                                secret,
                                 remote_sock.as_deref(),
                                 Some(&target.name),
                                 gen,
@@ -518,8 +543,15 @@ impl DockerClientManager {
                             .await
                         } else {
                             let auth_method = config.ssh_auth_method.unwrap_or(SshAuthMethod::Key);
-                            let password = config.ssh_password.clone().filter(|s| !s.is_empty());
-                            if auth_method == SshAuthMethod::Password && password.is_none() {
+                            let secret = match auth_method {
+                                SshAuthMethod::Password => {
+                                    config.ssh_password.clone().filter(|s| !s.is_empty())
+                                }
+                                SshAuthMethod::Key => {
+                                    config.ssh_passphrase.clone().filter(|s| !s.is_empty())
+                                }
+                            };
+                            if auth_method == SshAuthMethod::Password && secret.is_none() {
                                 self.set_disconnected(
                                     &config,
                                     "Password is required for password authentication.".to_string(),
@@ -532,7 +564,7 @@ impl DockerClientManager {
                                     ssh_url,
                                     auth_method,
                                     config.ssh_identity_file.as_deref(),
-                                    password,
+                                    secret,
                                     config.ssh_remote_socket.as_deref(),
                                     None,
                                     gen,
@@ -553,12 +585,21 @@ impl DockerClientManager {
                         )
                         .await
                     } else if is_ssh_url(host) {
+                        let auth_method = config.ssh_auth_method.unwrap_or(SshAuthMethod::Key);
+                        let secret = match auth_method {
+                            SshAuthMethod::Password => {
+                                config.ssh_password.clone().filter(|s| !s.is_empty())
+                            }
+                            SshAuthMethod::Key => {
+                                config.ssh_passphrase.clone().filter(|s| !s.is_empty())
+                            }
+                        };
                         self.try_ssh(
                             &config,
                             host,
-                            config.ssh_auth_method.unwrap_or(SshAuthMethod::Key),
+                            auth_method,
                             config.ssh_identity_file.as_deref(),
-                            config.ssh_password.clone().filter(|s| !s.is_empty()),
+                            secret,
                             config.ssh_remote_socket.as_deref(),
                             None,
                             gen,
@@ -627,7 +668,10 @@ impl DockerClientManager {
                 }
             };
 
-            if gen == self.connect_generation.load(Ordering::SeqCst) && !final_status.connected {
+            if gen == self.connect_generation.load(Ordering::SeqCst)
+                && !final_status.connected
+                && final_status.ssh_passphrase_required != Some(true)
+            {
                 self.schedule_auto_reconnect().await;
             }
 
@@ -688,6 +732,8 @@ impl DockerClientManager {
                     endpoint: socket_path.to_string(),
                     error: None,
                     hint: None,
+                    ssh_passphrase_required: None,
+                    ssh_key_path: None,
                 };
                 *self.status.write().await = next.clone();
                 self.start_event_watcher(client, gen).await;
@@ -719,6 +765,8 @@ impl DockerClientManager {
                     endpoint: socket_path.to_string(),
                     error: Some(message),
                     hint: Some(hint),
+                    ssh_passphrase_required: None,
+                    ssh_key_path: None,
                 }
             }
         }
@@ -757,6 +805,8 @@ impl DockerClientManager {
             endpoint: format!("unix://{socket_path}"),
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         };
         *self.status.write().await = next.clone();
         self.start_event_watcher(client, gen).await;
@@ -868,6 +918,8 @@ impl DockerClientManager {
                     endpoint: format!("wsl://{distro}/var/run/docker.sock"),
                     error: Some(e),
                     hint: None,
+                    ssh_passphrase_required: None,
+                    ssh_key_path: None,
                 };
             }
         };
@@ -919,6 +971,8 @@ impl DockerClientManager {
                 endpoint: format!("wsl://{distro}/var/run/docker.sock"),
                 error: None,
                 hint: None,
+                ssh_passphrase_required: None,
+                ssh_key_path: None,
             };
             *self.status.write().await = next.clone();
             self.start_event_watcher(client, gen).await;
@@ -945,6 +999,8 @@ impl DockerClientManager {
                 endpoint: format!("wsl://{distro}/var/run/docker.sock"),
                 error: Some(last_err),
                 hint: Some(hint),
+                ssh_passphrase_required: None,
+                ssh_key_path: None,
             }
         }
     }
@@ -977,6 +1033,8 @@ impl DockerClientManager {
                     endpoint: custom_host.to_string(),
                     error: None,
                     hint: None,
+                    ssh_passphrase_required: None,
+                    ssh_key_path: None,
                 };
                 *self.status.write().await = next.clone();
                 self.start_event_watcher(client, gen).await;
@@ -1003,7 +1061,7 @@ impl DockerClientManager {
         ssh_url: &str,
         auth_method: SshAuthMethod,
         identity_file: Option<&str>,
-        password: Option<String>,
+        secret: Option<String>,
         remote_socket: Option<&str>,
         display_name: Option<&str>,
         gen: u64,
@@ -1021,7 +1079,7 @@ impl DockerClientManager {
                     .await;
             }
         };
-        let spec = parsed.with_auth(auth_method, password);
+        let spec = parsed.with_auth(auth_method, secret);
 
         let label = display_name
             .map(str::trim)
@@ -1044,6 +1102,29 @@ impl DockerClientManager {
             Err(err) => {
                 if gen != self.connect_generation.load(Ordering::SeqCst) {
                     return self.get_status().await;
+                }
+                if let Some(key_path) = detect_passphrase_required(&spec, &err).await {
+                    let msg = if spec.key_passphrase.is_some() {
+                        "Incorrect SSH key passphrase.".to_string()
+                    } else {
+                        "SSH private key requires a passphrase.".to_string()
+                    };
+                    let hint = if spec.key_passphrase.is_some() {
+                        "SSH key passphrase was rejected. Re-enter the passphrase and try again."
+                            .to_string()
+                    } else {
+                        "This SSH private key is protected by a passphrase. Enter the passphrase to unlock it, or add the key to ssh-agent."
+                            .to_string()
+                    };
+                    return self
+                        .set_disconnected_with_ssh_auth(
+                            config,
+                            msg,
+                            Some(hint),
+                            Some(true),
+                            (!key_path.is_empty()).then_some(key_path),
+                        )
+                        .await;
                 }
                 let hint = ssh_error_hint(&spec, &err, false);
                 return self.set_disconnected(config, err, Some(hint)).await;
@@ -1113,6 +1194,8 @@ impl DockerClientManager {
                     endpoint: spec.canonical_url(),
                     error: None,
                     hint: None,
+                    ssh_passphrase_required: None,
+                    ssh_key_path: None,
                 };
                 *self.status.write().await = next.clone();
                 self.start_event_watcher(client, gen).await;

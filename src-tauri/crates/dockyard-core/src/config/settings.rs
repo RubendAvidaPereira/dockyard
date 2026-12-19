@@ -207,6 +207,7 @@ fn normalize_ssh_targets(targets: Vec<SshEngineTarget>) -> Vec<SshEngineTarget> 
                 identity_file: clean_opt(t.identity_file),
                 remote_socket: clean_opt(t.remote_socket),
                 has_saved_password: None,
+                has_saved_passphrase: None,
             })
         })
         .collect()
@@ -217,6 +218,7 @@ fn enrich_ssh_targets(targets: Vec<SshEngineTarget>) -> Vec<SshEngineTarget> {
         .into_iter()
         .map(|mut t| {
             t.has_saved_password = Some(ssh_secrets::has_password(&t.id));
+            t.has_saved_passphrase = Some(ssh_secrets::has_passphrase(&t.id));
             t
         })
         .collect()
@@ -257,6 +259,7 @@ pub fn save_settings(partial: AppSettingsPatch) -> Result<AppSettings, String> {
                 conn.ssh_remote_socket.or(next.connection.ssh_remote_socket)
             },
             ssh_password: None,
+            ssh_passphrase: None,
         };
     }
     if let Some(targets) = partial.ssh_targets {
@@ -264,8 +267,13 @@ pub fn save_settings(partial: AppSettingsPatch) -> Result<AppSettings, String> {
         let valid_ids: HashSet<String> = normalized.iter().map(|t| t.id.clone()).collect();
         let _ = ssh_secrets::prune_orphaned_passwords(&valid_ids);
         for target in &normalized {
-            if target.auth_method == SshAuthMethod::Key {
-                let _ = ssh_secrets::delete_password(&target.id);
+            match target.auth_method {
+                SshAuthMethod::Key => {
+                    let _ = ssh_secrets::delete_password(&target.id);
+                }
+                SshAuthMethod::Password => {
+                    let _ = ssh_secrets::delete_passphrase(&target.id);
+                }
             }
         }
         next.ssh_targets = normalized;
@@ -424,6 +432,7 @@ mod tests {
                     identity_file: Some("  ".into()),
                     remote_socket: Some(" /var/run/docker.sock ".into()),
                     has_saved_password: None,
+                    has_saved_passphrase: None,
                 },
                 SshEngineTarget {
                     id: "".into(),
@@ -433,6 +442,7 @@ mod tests {
                     identity_file: None,
                     remote_socket: None,
                     has_saved_password: None,
+                    has_saved_passphrase: None,
                 },
             ]),
             connection: Some(DockerConnectionConfigPatch {
@@ -450,6 +460,7 @@ mod tests {
         assert_eq!(saved.ssh_targets[0].name, "Prod VPS");
         assert_eq!(saved.ssh_targets[0].auth_method, SshAuthMethod::Password);
         assert_eq!(saved.ssh_targets[0].has_saved_password, Some(false));
+        assert_eq!(saved.ssh_targets[0].has_saved_passphrase, Some(false));
         assert_eq!(saved.ssh_targets[0].identity_file, None);
         assert_eq!(saved.connection.mode, ConnectionMode::Ssh);
         assert_eq!(saved.connection.ssh_target_id.as_deref(), Some("vps-1"));
@@ -457,6 +468,54 @@ mod tests {
 
         ssh_secrets::set_password("vps-1", "pw-123", true).unwrap();
         assert_eq!(load_settings().ssh_targets[0].has_saved_password, Some(true));
+
+        // Switching a key target preserves its passphrase; switching it to password clears the passphrase
+        ssh_secrets::set_passphrase("vps-key", "pp-456", true).unwrap();
+        let with_key = save_settings(AppSettingsPatch {
+            ssh_targets: Some(vec![
+                SshEngineTarget {
+                    id: "vps-1".into(),
+                    name: "Prod VPS".into(),
+                    url: "ssh://deploy@1.2.3.4".into(),
+                    auth_method: SshAuthMethod::Password,
+                    identity_file: None,
+                    remote_socket: Some("/var/run/docker.sock".into()),
+                    has_saved_password: None,
+                    has_saved_passphrase: None,
+                },
+                SshEngineTarget {
+                    id: "vps-key".into(),
+                    name: "Key VPS".into(),
+                    url: "ssh://deploy@5.6.7.8".into(),
+                    auth_method: SshAuthMethod::Key,
+                    identity_file: Some("~/.ssh/id_ed25519".into()),
+                    remote_socket: None,
+                    has_saved_password: None,
+                    has_saved_passphrase: None,
+                },
+            ]),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(with_key.ssh_targets[1].has_saved_passphrase, Some(true));
+        assert!(ssh_secrets::has_passphrase("vps-key"));
+
+        let switched_to_pw = save_settings(AppSettingsPatch {
+            ssh_targets: Some(vec![SshEngineTarget {
+                id: "vps-key".into(),
+                name: "Key VPS".into(),
+                url: "ssh://deploy@5.6.7.8".into(),
+                auth_method: SshAuthMethod::Password,
+                identity_file: None,
+                remote_socket: None,
+                has_saved_password: None,
+                has_saved_passphrase: None,
+            }]),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(switched_to_pw.ssh_targets[0].has_saved_passphrase, Some(false));
+        assert!(!ssh_secrets::has_passphrase("vps-key"));
 
         // Switching to ad-hoc SSH clears prior ssh_target_id
         let ad_hoc = save_settings(AppSettingsPatch {

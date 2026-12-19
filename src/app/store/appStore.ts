@@ -1,9 +1,12 @@
 import { create } from 'zustand'
 import type {
+  DockerConnectionConfig,
   DockerEventMessage,
   EngineUpdateAction,
   EngineUpdateCheckResult,
   EngineUpdateStage,
+  SshTargetTestRequest,
+  SshTargetTestResult,
   ThemeColor,
   ThemeMode,
   ThemeStyle,
@@ -81,6 +84,26 @@ function savePersistedTerminalDrawerHeight(height: number): void {
 
 let commandResultTimer: ReturnType<typeof setTimeout> | null = null
 const commandCancelHandlers = new Map<string, () => Promise<void> | void>()
+let sshPassphraseTestResultHandler: ((res: SshTargetTestResult) => void) | null = null
+
+export interface SshPassphrasePromptRequest {
+  mode: 'connect' | 'test'
+  targetId?: string
+  targetLabel: string
+  url: string
+  keyPath?: string
+  connectionConfig?: DockerConnectionConfig
+  testRequest?: SshTargetTestRequest
+  error?: string
+}
+
+export function consumeSshPassphraseTestResultHandler():
+  | ((res: SshTargetTestResult) => void)
+  | null {
+  const fn = sshPassphraseTestResultHandler
+  sshPassphraseTestResultHandler = null
+  return fn
+}
 
 export interface CommandActivity {
   id: string
@@ -172,6 +195,7 @@ interface AppState {
   activeCommands: CommandActivity[]
   lastCommandResult: CommandActivity | null
   dashboardLayout: DashboardLayoutConfig
+  sshPassphrasePrompt: SshPassphrasePromptRequest | null
 
   setActiveNav: (nav: NavSection) => void
   openSettingsSection: (sectionId: string) => void
@@ -258,6 +282,11 @@ interface AppState {
   removeDashboardSpacer: (id: DashboardWidgetId) => void
   setDashboardLayout: (layout: DashboardLayoutConfig) => void
   resetDashboardLayout: () => void
+  openSshPassphrasePrompt: (
+    req: SshPassphrasePromptRequest,
+    onTestResult?: (res: SshTargetTestResult) => void
+  ) => void
+  closeSshPassphrasePrompt: () => void
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -302,6 +331,7 @@ export const useAppStore = create<AppState>((set) => ({
   activeCommands: [],
   lastCommandResult: null,
   dashboardLayout: loadPersistedDashboardLayout(),
+  sshPassphrasePrompt: null,
 
   setActiveNav: (activeNav) =>
     set({
@@ -646,5 +676,13 @@ export const useAppStore = create<AppState>((set) => ({
     const next = createDefaultDashboardLayout()
     savePersistedDashboardLayout(next)
     set({ dashboardLayout: next })
+  },
+  openSshPassphrasePrompt: (req, onTestResult) => {
+    sshPassphraseTestResultHandler = onTestResult ?? null
+    set({ sshPassphrasePrompt: req })
+  },
+  closeSshPassphrasePrompt: () => {
+    sshPassphraseTestResultHandler = null
+    set({ sshPassphrasePrompt: null })
   }
 }))

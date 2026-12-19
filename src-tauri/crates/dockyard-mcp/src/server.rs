@@ -649,6 +649,7 @@ impl HarborMcpServer {
             ssh_identity_file: p.ssh_identity_file,
             ssh_remote_socket: p.ssh_remote_socket,
             ssh_password: None,
+            ssh_passphrase: None,
         }).await;
         self.json_ok(&status).await
     }

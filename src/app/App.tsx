@@ -19,6 +19,7 @@ import { GlobalTooltip } from '@/components/layout/GlobalTooltip'
 import { UpdateModal } from '@/components/layout/UpdateModal'
 import { EngineUpdateModal } from '@/components/layout/EngineUpdateModal'
 import { McpApprovalModal } from '@/components/layout/McpApprovalModal'
+import { SshPassphraseModal } from '@/components/layout/SshPassphraseModal'
 import { OfflineState } from '@/components/layout/OfflineState'
 import { TerminalDrawer } from '@/components/layout/TerminalDrawer'
 import { buildClientTargetKey } from '@/domain/engineUpdater'
@@ -224,6 +225,7 @@ const HarborShell: React.FC = () => {
       <StatusFooter />
       <CommandPalette />
       <McpApprovalModal />
+      <SshPassphraseModal />
       <UpdateModal />
       <EngineUpdateModal />
       <ToastContainer />

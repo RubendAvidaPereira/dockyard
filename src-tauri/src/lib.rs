@@ -36,6 +36,8 @@ pub fn run() {
             commands::engine::engine_ssh_test,
             commands::engine::engine_ssh_set_password,
             commands::engine::engine_ssh_clear_password,
+            commands::engine::engine_ssh_set_passphrase,
+            commands::engine::engine_ssh_clear_passphrase,
             commands::engine::engine_daemon_config_get,
             commands::engine::engine_daemon_config_save,
             commands::engine::engine_daemon_restart,

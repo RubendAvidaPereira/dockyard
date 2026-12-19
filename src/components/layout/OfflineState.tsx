@@ -1,5 +1,13 @@
 import React, { useState } from 'react'
-import { Monitor, RefreshCw, Server, ServerCrash, Settings, TerminalSquare } from 'lucide-react'
+import {
+  KeyRound,
+  Monitor,
+  RefreshCw,
+  Server,
+  ServerCrash,
+  Settings,
+  TerminalSquare
+} from 'lucide-react'
 import type { DockerConnectionConfig, DockerEngineStatus } from '@/domain/types'
 import { useAppStore } from '@/app/store/appStore'
 import { usePlatformInfo, useSettings, useWslDistros } from '@/hooks/useDockerQueries'
@@ -11,7 +19,7 @@ interface OfflineStateProps {
 }
 
 export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) => {
-  const { setActiveNav, openHostTerminal } = useAppStore()
+  const { setActiveNav, openHostTerminal, openSshPassphrasePrompt } = useAppStore()
   const { data: platform } = usePlatformInfo()
   const isLinux = platform?.os === 'linux'
   const supportsWsl = platform?.supportsWsl ?? !isLinux
@@ -39,6 +47,36 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
     } finally {
       setBusy(false)
     }
+  }
+
+  const handleUnlockSshKey = async (): Promise<void> => {
+    const currentSettings = settings ?? (await window.harbor.getSettings())
+    const saved = status?.sshTargetId
+      ? currentSettings.sshTargets?.find((t) => t.id === status.sshTargetId)
+      : undefined
+    openSshPassphrasePrompt({
+      mode: 'connect',
+      targetId: saved?.id ?? status?.sshTargetId,
+      targetLabel:
+        saved?.name ?? (status?.targetLabel ?? 'SSH Target').replace(/\s*\(Offline\)$/, ''),
+      url:
+        saved?.url ??
+        (status?.endpoint ||
+          currentSettings.connection.sshHost ||
+          currentSettings.connection.customHost ||
+          ''),
+      keyPath: status?.sshKeyPath,
+      connectionConfig: saved
+        ? {
+            mode: 'ssh',
+            sshTargetId: saved.id,
+            sshHost: saved.url,
+            sshAuthMethod: saved.authMethod ?? 'key',
+            sshIdentityFile: saved.identityFile,
+            sshRemoteSocket: saved.remoteSocket
+          }
+        : { ...currentSettings.connection, sshPassphrase: undefined }
+    })
   }
 
   const isConnecting = Boolean(status?.connecting)
@@ -99,7 +137,17 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
         )}
 
         <div className="flex flex-wrap items-center gap-2 mb-4">
-          <Button variant="primary" onClick={handleRetry} disabled={busy || isConnecting}>
+          {!isConnecting && status?.sshPassphraseRequired && (
+            <Button variant="primary" onClick={() => void handleUnlockSshKey()} disabled={busy}>
+              <KeyRound className="w-3.5 h-3.5" />
+              Unlock SSH Key
+            </Button>
+          )}
+          <Button
+            variant={!isConnecting && status?.sshPassphraseRequired ? 'secondary' : 'primary'}
+            onClick={handleRetry}
+            disabled={busy || isConnecting}
+          >
             {busy || isConnecting ? (
               <PulsingDot size="sm" />
             ) : (

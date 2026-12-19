@@ -596,7 +596,7 @@ export const HostSwitcherWidget: React.FC<HostSwitcherWidgetProps> = ({
           description: `Connected to ${next.targetLabel}`,
           variant: 'success'
         })
-      } else {
+      } else if (!next.sshPassphraseRequired) {
         addToast({
           title: 'Connection failed',
           description: next.error || `Could not reach ${opt.label}`,

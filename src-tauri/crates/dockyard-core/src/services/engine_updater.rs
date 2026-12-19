@@ -2203,6 +2203,8 @@ PKG=docker-ce|5:27.5.1-1~debian.12~bookworm|
             endpoint: "http://127.0.0.1:2375".into(),
             error: None,
             hint: None,
+            ssh_passphrase_required: None,
+            ssh_key_path: None,
         };
         assert_eq!(build_target_key(&base), "wsl:Ubuntu-24.04");
 

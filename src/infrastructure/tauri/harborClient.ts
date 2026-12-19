@@ -150,15 +150,36 @@ export function createTauriHarborApi(): HarborApi {
     getSystemInfo: () => invoke('engine_info'),
     getDiskUsage: () => invoke('engine_df'),
     getEngineStatsSnapshot: () => invoke('engine_stats_snapshot'),
-    switchEngine: (config: DockerConnectionConfig) =>
+    switchEngine: (
+      config: DockerConnectionConfig,
+      opts?: { suppressPassphrasePrompt?: boolean }
+    ) =>
       trackCommand(
         {
           runningLabel: 'Switching Docker engine...',
           completedLabel: (next: DockerEngineStatus) =>
-            next.connected ? `Connected to ${next.targetLabel}` : 'Engine connection failed',
+            next.connected
+              ? `Connected to ${next.targetLabel}`
+              : next.sshPassphraseRequired
+                ? 'SSH key passphrase required'
+                : 'Engine connection failed',
           failedLabel: 'Failed to switch Docker engine'
         },
-        () => invoke<DockerEngineStatus>('engine_switch', { config })
+        async () => {
+          const next = await invoke<DockerEngineStatus>('engine_switch', { config })
+          if (!opts?.suppressPassphrasePrompt && !next.connected && next.sshPassphraseRequired) {
+            useAppStore.getState().openSshPassphrasePrompt({
+              mode: 'connect',
+              targetId: next.sshTargetId ?? config.sshTargetId,
+              targetLabel: next.targetLabel.replace(/\s*\(Offline\)$/, ''),
+              url: next.endpoint || config.sshHost || config.customHost || '',
+              keyPath: next.sshKeyPath,
+              connectionConfig: { ...config, sshPassphrase: undefined },
+              error: config.sshPassphrase ? next.error : undefined
+            })
+          }
+          return next
+        }
       ),
     listWslDistros: () => invoke('engine_wsl_distros'),
     listSshConfigHosts: () => invoke('engine_ssh_config_hosts'),
@@ -166,7 +187,12 @@ export function createTauriHarborApi(): HarborApi {
       trackCommand(
         {
           runningLabel: `Testing SSH target ${req.url}...`,
-          completedLabel: (res) => (res.ok ? 'SSH target verified' : 'SSH connection test failed')
+          completedLabel: (res) =>
+            res.ok
+              ? 'SSH target verified'
+              : res.passphraseRequired
+                ? 'SSH key passphrase required'
+                : 'SSH connection test failed'
         },
         () => invoke('engine_ssh_test', { req })
       ),
@@ -174,6 +200,10 @@ export function createTauriHarborApi(): HarborApi {
       invoke('engine_ssh_set_password', { targetId, password, remember }),
     clearSshTargetPassword: (targetId: string) =>
       invoke('engine_ssh_clear_password', { targetId }),
+    setSshTargetPassphrase: (targetId: string, passphrase: string, remember: boolean) =>
+      invoke('engine_ssh_set_passphrase', { targetId, passphrase, remember }),
+    clearSshTargetPassphrase: (targetId: string) =>
+      invoke('engine_ssh_clear_passphrase', { targetId }),
     getDaemonConfig: (wslDistro?: string) =>
       invoke('engine_daemon_config_get', { wslDistro: wslDistro ?? null }),
     saveDaemonConfig: (req: SaveDaemonConfigRequest) =>

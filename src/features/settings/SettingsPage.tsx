@@ -73,6 +73,7 @@ export const Settings: React.FC = () => {
   const [sshHost, setSshHost] = useState<string>('')
   const [sshAuthMethod, setSshAuthMethod] = useState<SshAuthMethod>('key')
   const [sshPassword, setSshPassword] = useState<string>('')
+  const [sshPassphrase, setSshPassphrase] = useState<string>('')
   const [sshIdentityFile, setSshIdentityFile] = useState<string>('')
   const [sshRemoteSocket, setSshRemoteSocket] = useState<string>('')
   const [themeChoice, setThemeChoice] = useState<ThemeMode>('dark')
@@ -276,6 +277,10 @@ export const Settings: React.FC = () => {
         sshPassword:
           mode === 'ssh' && !selectedSavedSsh && sshAuthMethod === 'password'
             ? sshPassword || undefined
+            : undefined,
+        sshPassphrase:
+          mode === 'ssh' && !selectedSavedSsh && sshAuthMethod === 'key'
+            ? sshPassphrase || undefined
             : undefined
       })
 
@@ -287,7 +292,7 @@ export const Settings: React.FC = () => {
           description: `Connected to ${status.targetLabel}`,
           variant: 'success'
         })
-      } else {
+      } else if (!status.sshPassphraseRequired) {
         addToast({
           title: 'Settings saved, engine offline',
           description: status.error || 'Unable to reach Docker Engine',
@@ -538,17 +543,31 @@ export const Settings: React.FC = () => {
                     )}
                   </div>
                   {sshAuthMethod === 'key' ? (
-                    <div>
-                      <label className="block text-xs text-secondary mb-1">
-                        Identity File (optional)
-                      </label>
-                      <input
-                        value={sshIdentityFile}
-                        onChange={(e) => setSshIdentityFile(e.target.value)}
-                        placeholder="~/.ssh/id_ed25519"
-                        className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
-                      />
-                    </div>
+                    <>
+                      <div>
+                        <label className="block text-xs text-secondary mb-1">
+                          Identity File (optional)
+                        </label>
+                        <input
+                          value={sshIdentityFile}
+                          onChange={(e) => setSshIdentityFile(e.target.value)}
+                          placeholder="~/.ssh/id_ed25519"
+                          className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs text-secondary mb-1">
+                          Key Passphrase (optional, session-only)
+                        </label>
+                        <input
+                          type="password"
+                          value={sshPassphrase}
+                          onChange={(e) => setSshPassphrase(e.target.value)}
+                          placeholder="Leave blank to prompt when connecting or use ssh-agent"
+                          className="w-full px-3 py-2 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                        />
+                      </div>
+                    </>
                   ) : (
                     <div>
                       <label className="block text-xs text-secondary mb-1">

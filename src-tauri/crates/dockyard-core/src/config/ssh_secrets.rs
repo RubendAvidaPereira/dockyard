@@ -8,6 +8,7 @@ use crate::config::paths::get_user_data_dir;
 
 static SESSION_PASSWORDS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 static SECRETS_FILE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+const PASSPHRASE_KEY_PREFIX: &str = "passphrase:";
 
 fn session_map() -> &'static Mutex<HashMap<String, String>> {
     SESSION_PASSWORDS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -181,18 +182,17 @@ fn write_disk_secrets(map: &HashMap<String, String>) -> Result<(), String> {
     }
 }
 
-/// Stores an SSH password either in-memory only (`remember = false`) or encrypted on disk (`remember = true`).
-pub fn set_password(target_id: &str, password: &str, remember: bool) -> Result<(), String> {
-    let id = target_id.trim();
-    if id.is_empty() {
-        return Err("SSH target ID is empty.".to_string());
-    }
-    if password.is_empty() {
-        return Err("SSH password cannot be empty.".to_string());
+fn passphrase_storage_key(target_id: &str) -> String {
+    format!("{PASSPHRASE_KEY_PREFIX}{target_id}")
+}
+
+fn set_secret(storage_key: &str, value: &str, remember: bool, label: &str) -> Result<(), String> {
+    if value.is_empty() {
+        return Err(format!("SSH {label} cannot be empty."));
     }
 
     if let Ok(mut guard) = session_map().lock() {
-        guard.insert(id.to_string(), password.to_string());
+        guard.insert(storage_key.to_string(), value.to_string());
     }
 
     let _disk_guard = file_lock()
@@ -200,12 +200,65 @@ pub fn set_password(target_id: &str, password: &str, remember: bool) -> Result<(
         .map_err(|_| "Secret store lock poisoned.".to_string())?;
     let mut disk = read_disk_secrets();
     if remember {
-        let protected = protect_secret(password)?;
-        disk.insert(id.to_string(), protected);
+        let protected = protect_secret(value)?;
+        disk.insert(storage_key.to_string(), protected);
     } else {
-        disk.remove(id);
+        disk.remove(storage_key);
     }
     write_disk_secrets(&disk)
+}
+
+fn get_secret(storage_key: &str) -> Option<String> {
+    if let Ok(guard) = session_map().lock() {
+        if let Some(secret) = guard.get(storage_key) {
+            return Some(secret.clone());
+        }
+    }
+
+    let _disk_guard = file_lock().lock().ok()?;
+    let disk = read_disk_secrets();
+    let encoded = disk.get(storage_key)?;
+    let plain = unprotect_secret(encoded).ok()?;
+
+    if let Ok(mut guard) = session_map().lock() {
+        guard.insert(storage_key.to_string(), plain.clone());
+    }
+    Some(plain)
+}
+
+fn has_secret(storage_key: &str) -> bool {
+    if let Ok(guard) = session_map().lock() {
+        if guard.contains_key(storage_key) {
+            return true;
+        }
+    }
+    let Ok(_disk_guard) = file_lock().lock() else {
+        return false;
+    };
+    read_disk_secrets().contains_key(storage_key)
+}
+
+fn delete_secret(storage_key: &str) -> Result<(), String> {
+    if let Ok(mut guard) = session_map().lock() {
+        guard.remove(storage_key);
+    }
+    let _disk_guard = file_lock()
+        .lock()
+        .map_err(|_| "Secret store lock poisoned.".to_string())?;
+    let mut disk = read_disk_secrets();
+    if disk.remove(storage_key).is_some() {
+        write_disk_secrets(&disk)?;
+    }
+    Ok(())
+}
+
+/// Stores an SSH password either in-memory only (`remember = false`) or encrypted on disk (`remember = true`).
+pub fn set_password(target_id: &str, password: &str, remember: bool) -> Result<(), String> {
+    let id = target_id.trim();
+    if id.is_empty() {
+        return Err("SSH target ID is empty.".to_string());
+    }
+    set_secret(id, password, remember, "password")
 }
 
 /// Retrieves a password from the in-memory session cache or secure disk store.
@@ -214,22 +267,7 @@ pub fn get_password(target_id: &str) -> Option<String> {
     if id.is_empty() {
         return None;
     }
-
-    if let Ok(guard) = session_map().lock() {
-        if let Some(pwd) = guard.get(id) {
-            return Some(pwd.clone());
-        }
-    }
-
-    let _disk_guard = file_lock().lock().ok()?;
-    let disk = read_disk_secrets();
-    let encoded = disk.get(id)?;
-    let plain = unprotect_secret(encoded).ok()?;
-
-    if let Ok(mut guard) = session_map().lock() {
-        guard.insert(id.to_string(), plain.clone());
-    }
-    Some(plain)
+    get_secret(id)
 }
 
 /// Returns true if a password is available in session memory or persisted on disk.
@@ -238,15 +276,7 @@ pub fn has_password(target_id: &str) -> bool {
     if id.is_empty() {
         return false;
     }
-    if let Ok(guard) = session_map().lock() {
-        if guard.contains_key(id) {
-            return true;
-        }
-    }
-    let Ok(_disk_guard) = file_lock().lock() else {
-        return false;
-    };
-    read_disk_secrets().contains_key(id)
+    has_secret(id)
 }
 
 /// Removes a password from both session memory and disk.
@@ -255,30 +285,60 @@ pub fn delete_password(target_id: &str) -> Result<(), String> {
     if id.is_empty() {
         return Ok(());
     }
-    if let Ok(mut guard) = session_map().lock() {
-        guard.remove(id);
-    }
-    let _disk_guard = file_lock()
-        .lock()
-        .map_err(|_| "Secret store lock poisoned.".to_string())?;
-    let mut disk = read_disk_secrets();
-    if disk.remove(id).is_some() {
-        write_disk_secrets(&disk)?;
-    }
-    Ok(())
+    delete_secret(id)
 }
 
-/// Deletes stored passwords for targets no longer present in `valid_ids`.
+/// Stores an SSH key passphrase either in-memory only (`remember = false`) or encrypted on disk (`remember = true`).
+pub fn set_passphrase(target_id: &str, passphrase: &str, remember: bool) -> Result<(), String> {
+    let id = target_id.trim();
+    if id.is_empty() {
+        return Err("SSH target ID is empty.".to_string());
+    }
+    set_secret(&passphrase_storage_key(id), passphrase, remember, "key passphrase")
+}
+
+/// Retrieves an SSH key passphrase from the in-memory session cache or secure disk store.
+pub fn get_passphrase(target_id: &str) -> Option<String> {
+    let id = target_id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    get_secret(&passphrase_storage_key(id))
+}
+
+/// Returns true if an SSH key passphrase is available in session memory or persisted on disk.
+pub fn has_passphrase(target_id: &str) -> bool {
+    let id = target_id.trim();
+    if id.is_empty() {
+        return false;
+    }
+    has_secret(&passphrase_storage_key(id))
+}
+
+/// Removes an SSH key passphrase from both session memory and disk.
+pub fn delete_passphrase(target_id: &str) -> Result<(), String> {
+    let id = target_id.trim();
+    if id.is_empty() {
+        return Ok(());
+    }
+    delete_secret(&passphrase_storage_key(id))
+}
+
+/// Deletes stored passwords and key passphrases for targets no longer present in `valid_ids`.
 pub fn prune_orphaned_passwords(valid_ids: &HashSet<String>) -> Result<(), String> {
+    let keep = |key: &str| {
+        let id = key.strip_prefix(PASSPHRASE_KEY_PREFIX).unwrap_or(key);
+        valid_ids.contains(id)
+    };
     if let Ok(mut guard) = session_map().lock() {
-        guard.retain(|id, _| valid_ids.contains(id));
+        guard.retain(|key, _| keep(key));
     }
     let _disk_guard = file_lock()
         .lock()
         .map_err(|_| "Secret store lock poisoned.".to_string())?;
     let mut disk = read_disk_secrets();
     let before = disk.len();
-    disk.retain(|id, _| valid_ids.contains(id));
+    disk.retain(|key, _| keep(key));
     if disk.len() != before {
         write_disk_secrets(&disk)?;
     }
@@ -339,6 +399,60 @@ mod tests {
         // Delete
         delete_password("vps-remembered").unwrap();
         assert!(!has_password("vps-remembered"));
+
+        clear_session_passwords();
+        clear_user_data_dir();
+    }
+
+    #[test]
+    fn stores_loads_deletes_and_prunes_ssh_passphrases_without_affecting_passwords() {
+        let _guard = USER_DATA_DIR_TEST_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        set_user_data_dir(tmp.path().to_path_buf());
+        clear_session_passwords();
+
+        set_password("vps-shared", "login-pw", true).unwrap();
+        set_passphrase("vps-shared", "key-passphrase", true).unwrap();
+        set_passphrase("vps-session-key", "temp-passphrase", false).unwrap();
+
+        assert!(has_password("vps-shared"));
+        assert!(has_passphrase("vps-shared"));
+        assert!(has_passphrase("vps-session-key"));
+        assert_eq!(get_password("vps-shared").as_deref(), Some("login-pw"));
+        assert_eq!(get_passphrase("vps-shared").as_deref(), Some("key-passphrase"));
+        assert_eq!(
+            get_passphrase("vps-session-key").as_deref(),
+            Some("temp-passphrase")
+        );
+
+        let raw_disk = fs::read_to_string(secrets_path()).unwrap();
+        assert!(!raw_disk.contains("key-passphrase"));
+        assert!(!raw_disk.contains("temp-passphrase"));
+        assert!(!raw_disk.contains("vps-session-key"));
+
+        // Clearing session cache drops only session-only passphrase
+        clear_session_passwords();
+        assert!(has_passphrase("vps-shared"));
+        assert!(!has_passphrase("vps-session-key"));
+        assert_eq!(get_passphrase("vps-shared").as_deref(), Some("key-passphrase"));
+        assert_eq!(get_password("vps-shared").as_deref(), Some("login-pw"));
+
+        // Deleting password leaves passphrase intact, and vice versa
+        delete_password("vps-shared").unwrap();
+        assert!(!has_password("vps-shared"));
+        assert!(has_passphrase("vps-shared"));
+
+        // Prune removes orphaned passphrases and passwords while keeping valid IDs
+        set_passphrase("vps-orphan", "orphan-pp", true).unwrap();
+        set_password("vps-orphan", "orphan-pw", true).unwrap();
+        let valid: HashSet<String> = ["vps-shared".to_string()].into_iter().collect();
+        prune_orphaned_passwords(&valid).unwrap();
+        assert!(has_passphrase("vps-shared"));
+        assert!(!has_passphrase("vps-orphan"));
+        assert!(!has_password("vps-orphan"));
+
+        delete_passphrase("vps-shared").unwrap();
+        assert!(!has_passphrase("vps-shared"));
 
         clear_session_passwords();
         clear_user_data_dir();

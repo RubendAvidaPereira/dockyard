@@ -38,7 +38,7 @@ import { Badge, Button, PulsingDot } from '@/components/ui'
 
 export const SshTargetsSection: React.FC = () => {
   const queryClient = useQueryClient()
-  const { addToast, openHostTerminal } = useAppStore()
+  const { addToast, openHostTerminal, openSshPassphrasePrompt } = useAppStore()
   const { data: settings } = useSettings()
   const { data: engineStatus } = useEngineStatus()
   const {
@@ -52,6 +52,7 @@ export const SshTargetsSection: React.FC = () => {
   const [formOpen, setFormOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingHasSavedPassword, setEditingHasSavedPassword] = useState(false)
+  const [editingHasSavedPassphrase, setEditingHasSavedPassphrase] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
   const [hostDraft, setHostDraft] = useState('')
   const [usernameDraft, setUsernameDraft] = useState('')
@@ -60,6 +61,10 @@ export const SshTargetsSection: React.FC = () => {
   const [passwordDraft, setPasswordDraft] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [rememberPassword, setRememberPassword] = useState(true)
+  const [passphraseDraft, setPassphraseDraft] = useState('')
+  const [showPassphrase, setShowPassphrase] = useState(false)
+  const [rememberPassphrase, setRememberPassphrase] = useState(true)
+  const [clearSavedPassphrase, setClearSavedPassphrase] = useState(false)
   const [identityFileDraft, setIdentityFileDraft] = useState('')
   const [remoteSocketDraft, setRemoteSocketDraft] = useState('')
   const [savingTarget, setSavingTarget] = useState(false)
@@ -100,6 +105,7 @@ export const SshTargetsSection: React.FC = () => {
   const openCreateForm = (): void => {
     setEditingId(null)
     setEditingHasSavedPassword(false)
+    setEditingHasSavedPassphrase(false)
     setNameDraft('')
     setHostDraft('')
     setUsernameDraft('')
@@ -108,6 +114,10 @@ export const SshTargetsSection: React.FC = () => {
     setPasswordDraft('')
     setShowPassword(false)
     setRememberPassword(true)
+    setPassphraseDraft('')
+    setShowPassphrase(false)
+    setRememberPassphrase(true)
+    setClearSavedPassphrase(false)
     setIdentityFileDraft('')
     setRemoteSocketDraft('')
     setTestResult(null)
@@ -118,6 +128,7 @@ export const SshTargetsSection: React.FC = () => {
     const parts = parseSshUrlParts(target.url)
     setEditingId(target.id)
     setEditingHasSavedPassword(Boolean(target.hasSavedPassword))
+    setEditingHasSavedPassphrase(Boolean(target.hasSavedPassphrase))
     setNameDraft(target.name)
     setHostDraft(parts.host)
     setUsernameDraft(parts.username)
@@ -126,6 +137,10 @@ export const SshTargetsSection: React.FC = () => {
     setPasswordDraft('')
     setShowPassword(false)
     setRememberPassword(true)
+    setPassphraseDraft('')
+    setShowPassphrase(false)
+    setRememberPassphrase(true)
+    setClearSavedPassphrase(false)
     setIdentityFileDraft(target.identityFile ?? '')
     setRemoteSocketDraft(target.remoteSocket ?? parts.remoteSocket)
     setTestResult(null)
@@ -136,6 +151,8 @@ export const SshTargetsSection: React.FC = () => {
     setFormOpen(false)
     setEditingId(null)
     setPasswordDraft('')
+    setPassphraseDraft('')
+    setClearSavedPassphrase(false)
     setTestResult(null)
   }
 
@@ -164,6 +181,8 @@ export const SshTargetsSection: React.FC = () => {
     setPortDraft('22')
     setAuthMethodDraft('key')
     setPasswordDraft('')
+    setPassphraseDraft('')
+    setClearSavedPassphrase(false)
     setTestResult(null)
   }
 
@@ -184,25 +203,28 @@ export const SshTargetsSection: React.FC = () => {
 
   const runTest = async (params: {
     key: string
+    label?: string
     url: string
     authMethod: SshAuthMethod
     identityFile?: string
     remoteSocket?: string
     password?: string
+    passphrase?: string
     targetId?: string
   }): Promise<void> => {
     setTestingKey(params.key)
     setTestResult(null)
-    try {
-      const res = await window.harbor.testSshTarget({
-        url: params.url.trim(),
-        authMethod: params.authMethod,
-        identityFile:
-          params.authMethod === 'key' ? params.identityFile?.trim() || undefined : undefined,
-        remoteSocket: params.remoteSocket?.trim() || undefined,
-        password: params.authMethod === 'password' ? params.password || undefined : undefined,
-        targetId: params.targetId
-      })
+    const testRequest = {
+      url: params.url.trim(),
+      authMethod: params.authMethod,
+      identityFile:
+        params.authMethod === 'key' ? params.identityFile?.trim() || undefined : undefined,
+      remoteSocket: params.remoteSocket?.trim() || undefined,
+      password: params.authMethod === 'password' ? params.password || undefined : undefined,
+      passphrase: params.authMethod === 'key' ? params.passphrase || undefined : undefined,
+      targetId: params.targetId
+    }
+    const handleFinalTestResult = (res: SshTargetTestResult): void => {
       setTestResult({ key: params.key, result: res })
       if (res.ok) {
         addToast({
@@ -219,6 +241,26 @@ export const SshTargetsSection: React.FC = () => {
           variant: 'warning'
         })
       }
+    }
+    try {
+      const res = await window.harbor.testSshTarget(testRequest)
+      if (!res.ok && res.passphraseRequired) {
+        setTestResult({ key: params.key, result: res })
+        openSshPassphrasePrompt(
+          {
+            mode: 'test',
+            targetId: params.targetId,
+            targetLabel: params.label || params.url.trim(),
+            url: params.url.trim(),
+            keyPath: res.keyPath,
+            testRequest: { ...testRequest, passphrase: undefined },
+            error: params.passphrase ? res.error : undefined
+          },
+          handleFinalTestResult
+        )
+        return
+      }
+      handleFinalTestResult(res)
     } catch (err) {
       addToast({
         title: 'SSH test error',
@@ -245,8 +287,22 @@ export const SshTargetsSection: React.FC = () => {
         if (passwordDraft) {
           await window.harbor.setSshTargetPassword(targetId, passwordDraft, rememberPassword)
         }
-      } else if (editingId && editingHasSavedPassword) {
-        await window.harbor.clearSshTargetPassword(targetId)
+        if (editingId && editingHasSavedPassphrase) {
+          await window.harbor.clearSshTargetPassphrase(targetId)
+        }
+      } else {
+        if (passphraseDraft) {
+          await window.harbor.setSshTargetPassphrase(
+            targetId,
+            passphraseDraft,
+            rememberPassphrase
+          )
+        } else if (editingId && clearSavedPassphrase) {
+          await window.harbor.clearSshTargetPassphrase(targetId)
+        }
+        if (editingId && editingHasSavedPassword) {
+          await window.harbor.clearSshTargetPassword(targetId)
+        }
       }
 
       const nextTarget: SshEngineTarget = {
@@ -332,7 +388,7 @@ export const SshTargetsSection: React.FC = () => {
           description: status.targetLabel,
           variant: 'success'
         })
-      } else {
+      } else if (!status.sshPassphraseRequired) {
         addToast({
           title: 'SSH connection failed',
           description: status.error || 'Unable to connect to remote Docker Engine',
@@ -426,6 +482,12 @@ export const SshTargetsSection: React.FC = () => {
                         {auth === 'password' && target.hasSavedPassword === false && (
                           <Badge variant="warning">password not saved</Badge>
                         )}
+                        {auth === 'key' && target.hasSavedPassphrase && (
+                          <Badge variant="accent">
+                            <Lock className="w-2.5 h-2.5 mr-1" />
+                            passphrase saved
+                          </Badge>
+                        )}
                         {target.remoteSocket && target.remoteSocket !== '/var/run/docker.sock' && (
                           <Badge variant="muted" className="font-mono">
                             {target.remoteSocket}
@@ -460,6 +522,7 @@ export const SshTargetsSection: React.FC = () => {
                         onClick={() =>
                           void runTest({
                             key: target.id,
+                            label: target.name,
                             url: target.url,
                             authMethod: auth,
                             identityFile: target.identityFile,
@@ -690,43 +753,120 @@ export const SshTargetsSection: React.FC = () => {
             </div>
 
             {authMethodDraft === 'key' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-secondary mb-1">
-                    Identity Key File (optional)
-                  </label>
-                  <div className="flex items-center gap-1.5">
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-secondary mb-1">
+                      Identity Key File (optional)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={identityFileDraft}
+                        onChange={(e) => setIdentityFileDraft(e.target.value)}
+                        placeholder="Uses ssh-agent / ~/.ssh/config by default"
+                        className="flex-1 px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                      />
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        type="button"
+                        onClick={() => void handleBrowseKey()}
+                        title="Browse SSH private key"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs text-secondary mb-1">
+                      Remote Docker Socket (optional)
+                    </label>
                     <input
                       type="text"
-                      value={identityFileDraft}
-                      onChange={(e) => setIdentityFileDraft(e.target.value)}
-                      placeholder="Uses ssh-agent / ~/.ssh/config by default"
-                      className="flex-1 px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                      value={remoteSocketDraft}
+                      onChange={(e) => setRemoteSocketDraft(e.target.value)}
+                      placeholder="/var/run/docker.sock"
+                      className="w-full px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
                     />
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      type="button"
-                      onClick={() => void handleBrowseKey()}
-                      title="Browse SSH private key"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                    </Button>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs text-secondary mb-1">
-                    Remote Docker Socket (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={remoteSocketDraft}
-                    onChange={(e) => setRemoteSocketDraft(e.target.value)}
-                    placeholder="/var/run/docker.sock"
-                    className="w-full px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
-                  />
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs text-secondary">
+                      SSH Key Passphrase (optional)
+                    </label>
+                    {editingId && editingHasSavedPassphrase && !clearSavedPassphrase && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClearSavedPassphrase(true)
+                          setPassphraseDraft('')
+                        }}
+                        className="text-[11px] text-danger hover:underline"
+                      >
+                        Clear saved passphrase
+                      </button>
+                    )}
+                    {editingId && clearSavedPassphrase && (
+                      <span className="text-[11px] text-warning">
+                        Saved passphrase will be removed on update
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type={showPassphrase ? 'text' : 'password'}
+                      value={passphraseDraft}
+                      onChange={(e) => {
+                        setPassphraseDraft(e.target.value)
+                        if (e.target.value) setClearSavedPassphrase(false)
+                        if (testResult?.key === 'form') setTestResult(null)
+                      }}
+                      placeholder={
+                        editingId && editingHasSavedPassphrase && !clearSavedPassphrase
+                          ? 'Leave blank to keep existing saved passphrase'
+                          : 'Optional — leave blank to prompt when connecting'
+                      }
+                      className="flex-1 px-3 py-1.5 text-xs rounded-lg bg-base border border-border text-primary font-mono"
+                    />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      type="button"
+                      onClick={() => setShowPassphrase((v) => !v)}
+                      title={showPassphrase ? 'Hide passphrase' : 'Show passphrase'}
+                    >
+                      {showPassphrase ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </Button>
+                  </div>
                 </div>
+
+                {passphraseDraft.length > 0 ? (
+                  <label className="inline-flex items-center gap-2 text-xs text-secondary cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rememberPassphrase}
+                      onChange={(e) => setRememberPassphrase(e.target.checked)}
+                      className="accent-[var(--accent)] w-3.5 h-3.5"
+                    />
+                    <span>
+                      Remember passphrase securely (encrypted in OS user store; uncheck for this
+                      session only)
+                    </span>
+                  </label>
+                ) : (
+                  <p className="text-[11px] text-secondary">
+                    If your private key is passphrase-protected and not loaded in ssh-agent, Dockyard
+                    will prompt you when connecting.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -847,11 +987,13 @@ export const SshTargetsSection: React.FC = () => {
                 if (!builtUrl.url) return
                 void runTest({
                   key: 'form',
+                  label: nameDraft.trim() || builtUrl.displayLabel || builtUrl.url,
                   url: builtUrl.url,
                   authMethod: authMethodDraft,
                   identityFile: identityFileDraft,
                   remoteSocket: remoteSocketDraft,
                   password: passwordDraft,
+                  passphrase: passphraseDraft,
                   targetId: editingId ?? undefined
                 })
               }}
