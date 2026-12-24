@@ -678,8 +678,21 @@ export const useAppStore = create<AppState>((set) => ({
     set({ dashboardLayout: next })
   },
   openSshPassphrasePrompt: (req, onTestResult) => {
-    sshPassphraseTestResultHandler = onTestResult ?? null
-    set({ sshPassphrasePrompt: req })
+    set((s) => {
+      const current = s.sshPassphrasePrompt
+      if (
+        current &&
+        current.mode === req.mode &&
+        (current.targetId ?? '') === (req.targetId ?? '') &&
+        current.url === req.url &&
+        (current.keyPath ?? '') === (req.keyPath ?? '') &&
+        !req.error
+      ) {
+        return s
+      }
+      sshPassphraseTestResultHandler = onTestResult ?? null
+      return { sshPassphrasePrompt: req }
+    })
   },
   closeSshPassphrasePrompt: () => {
     sshPassphraseTestResultHandler = null

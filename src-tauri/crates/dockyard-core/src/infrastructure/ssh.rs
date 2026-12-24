@@ -38,6 +38,67 @@ pub fn askpass_executable() -> Option<PathBuf> {
         .or_else(|| std::env::current_exe().ok())
 }
 
+/// Returns the askpass executable path formatted safely for OpenSSH.
+/// On Windows, paths containing whitespace are converted to their 8.3 short path
+/// when available so older OpenSSH builds do not split them in `CreateProcessW`.
+pub fn askpass_executable_for_ssh() -> Option<String> {
+    let exe = askpass_executable()?;
+    let raw = exe.to_string_lossy().into_owned();
+    #[cfg(target_os = "windows")]
+    {
+        if raw.chars().any(|c| c.is_whitespace()) {
+            use std::os::windows::ffi::OsStrExt;
+            use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+            let wide: Vec<u16> = exe
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let mut buf = vec![0u16; wide.len().max(260)];
+            let len = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+            if len > 0 {
+                let len_usize = len as usize;
+                let final_buf = if len_usize >= buf.len() {
+                    let mut larger = vec![0u16; len_usize + 1];
+                    let len2 = unsafe {
+                        GetShortPathNameW(wide.as_ptr(), larger.as_mut_ptr(), larger.len() as u32)
+                    };
+                    if len2 > 0 && (len2 as usize) < larger.len() {
+                        larger.truncate(len2 as usize);
+                        Some(larger)
+                    } else {
+                        None
+                    }
+                } else {
+                    buf.truncate(len_usize);
+                    Some(buf)
+                };
+                if let Some(short_wide) = final_buf {
+                    let short = String::from_utf16_lossy(&short_wide);
+                    if !short.is_empty() {
+                        return Some(short);
+                    }
+                }
+            }
+        }
+    }
+    Some(raw)
+}
+
+/// Trims whitespace and strips matching surrounding single or double quotes from an identity file path.
+pub fn normalize_identity_file_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        trimmed[1..trimmed.len() - 1].trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Returns true if an OpenSSH askpass prompt is asking to trust a host key instead of a password.
 pub fn should_reject_askpass_prompt(prompt: &str) -> bool {
     let lower = prompt.to_lowercase();
@@ -61,7 +122,8 @@ pub fn is_passphrase_prompt(prompt: &str) -> bool {
 pub fn run_askpass_helper() -> ! {
     let mode = std::env::var("DOCKYARD_SSH_ASKPASS_MODE")
         .unwrap_or_else(|_| "password".to_string());
-    let prompt = std::env::args().nth(1);
+    let joined = std::env::args().skip(1).collect::<Vec<_>>().join(" ");
+    let prompt = (!joined.trim().is_empty()).then_some(joined);
 
     let secret = if mode.eq_ignore_ascii_case("passphrase") {
         if let Some(ref p) = prompt {
@@ -326,13 +388,13 @@ pub fn parse_ssh_url(
     };
 
     let clean_identity = identity_file
-        .map(str::trim)
+        .map(normalize_identity_file_path)
         .filter(|s| !s.is_empty())
         .map(|s| {
             if s.chars().any(|c| c.is_control()) {
                 Err("SSH identity file path cannot contain control characters.".to_string())
             } else {
-                Ok(s.to_string())
+                Ok(s)
             }
         })
         .transpose()?;
@@ -411,6 +473,8 @@ fn append_common_ssh_flags(args: &mut Vec<String>, spec: &SshTargetSpec) {
         if let Some(ref key) = spec.identity_file {
             args.push("-i".to_string());
             args.push(key.clone());
+            args.push("-o".to_string());
+            args.push("IdentitiesOnly=yes".to_string());
         }
     }
 }
@@ -430,9 +494,18 @@ fn append_auth_mode_flags(args: &mut Vec<String>, spec: &SshTargetSpec) {
                     "PreferredAuthentications=publickey".to_string(),
                     "-o".to_string(),
                     "PasswordAuthentication=no".to_string(),
+                    "-o".to_string(),
+                    "KbdInteractiveAuthentication=no".to_string(),
+                    "-o".to_string(),
+                    "StrictHostKeyChecking=accept-new".to_string(),
                 ]);
             } else {
-                args.extend(["-o".to_string(), "BatchMode=yes".to_string()]);
+                args.extend([
+                    "-o".to_string(),
+                    "BatchMode=yes".to_string(),
+                    "-o".to_string(),
+                    "StrictHostKeyChecking=accept-new".to_string(),
+                ]);
             }
         }
         SshAuthMethod::Password => {
@@ -458,10 +531,10 @@ pub fn ssh_askpass_env_vars(password: &str) -> Result<Vec<(&'static str, String)
     if password.is_empty() {
         return Err("SSH password is required for password authentication.".to_string());
     }
-    let askpass_exe = askpass_executable()
+    let askpass_exe = askpass_executable_for_ssh()
         .ok_or_else(|| "Dockyard SSH askpass helper executable is unavailable.".to_string())?;
     Ok(vec![
-        ("SSH_ASKPASS", askpass_exe.to_string_lossy().into_owned()),
+        ("SSH_ASKPASS", askpass_exe),
         ("SSH_ASKPASS_REQUIRE", "force".to_string()),
         ("DISPLAY", "dockyard:0".to_string()),
         ("DOCKYARD_SSH_ASKPASS", "1".to_string()),
@@ -478,10 +551,10 @@ pub fn ssh_passphrase_askpass_env_vars(
     if passphrase.is_empty() {
         return Err("SSH key passphrase cannot be empty.".to_string());
     }
-    let askpass_exe = askpass_executable()
+    let askpass_exe = askpass_executable_for_ssh()
         .ok_or_else(|| "Dockyard SSH askpass helper executable is unavailable.".to_string())?;
     Ok(vec![
-        ("SSH_ASKPASS", askpass_exe.to_string_lossy().into_owned()),
+        ("SSH_ASKPASS", askpass_exe),
         ("SSH_ASKPASS_REQUIRE", "force".to_string()),
         ("DISPLAY", "dockyard:0".to_string()),
         ("DOCKYARD_SSH_ASKPASS", "1".to_string()),
@@ -489,6 +562,22 @@ pub fn ssh_passphrase_askpass_env_vars(
         ("DOCKYARD_SSH_PASSPHRASE", passphrase.to_string()),
     ])
 }
+
+#[cfg(unix)]
+fn detach_tty_for_askpass(cmd: &mut Command) {
+    extern "C" {
+        fn setsid() -> std::ffi::c_int;
+    }
+    unsafe {
+        cmd.pre_exec(|| {
+            let _ = setsid();
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(unix))]
+fn detach_tty_for_askpass(_cmd: &mut Command) {}
 
 fn apply_ssh_auth_env(cmd: &mut Command, spec: &SshTargetSpec) -> Result<(), String> {
     match spec.auth_method {
@@ -498,14 +587,29 @@ fn apply_ssh_auth_env(cmd: &mut Command, spec: &SshTargetSpec) -> Result<(), Str
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "SSH password is required for password authentication.".to_string())?;
+            cmd.env_remove("DOCKYARD_SSH_PASSPHRASE");
             for (key, val) in ssh_askpass_env_vars(pwd)? {
                 cmd.env(key, val);
             }
+            detach_tty_for_askpass(cmd);
         }
         SshAuthMethod::Key => {
             if let Some(passphrase) = spec.key_passphrase.as_deref().filter(|s| !s.is_empty()) {
+                cmd.env_remove("DOCKYARD_SSH_PASSWORD");
                 for (key, val) in ssh_passphrase_askpass_env_vars(passphrase)? {
                     cmd.env(key, val);
+                }
+                detach_tty_for_askpass(cmd);
+            } else {
+                for key in [
+                    "SSH_ASKPASS",
+                    "SSH_ASKPASS_REQUIRE",
+                    "DOCKYARD_SSH_ASKPASS",
+                    "DOCKYARD_SSH_ASKPASS_MODE",
+                    "DOCKYARD_SSH_PASSPHRASE",
+                    "DOCKYARD_SSH_PASSWORD",
+                ] {
+                    cmd.env_remove(key);
                 }
             }
         }
@@ -589,12 +693,23 @@ pub fn build_ssh_exec_command(spec: &SshTargetSpec, remote_cmd: &str) -> Result<
 /// Builds OpenSSH CLI arguments for an interactive shell session (used by Host Terminal).
 pub fn build_ssh_interactive_args(spec: &SshTargetSpec, cwd: Option<&str>) -> Vec<String> {
     let mut args = Vec::new();
+    let has_passphrase = spec
+        .key_passphrase
+        .as_deref()
+        .is_some_and(|s| !s.is_empty());
     if spec.auth_method == SshAuthMethod::Password {
         args.extend([
             "-o".to_string(),
             "PubkeyAuthentication=no".to_string(),
             "-o".to_string(),
             "PreferredAuthentications=password,keyboard-interactive".to_string(),
+            "-o".to_string(),
+            "StrictHostKeyChecking=accept-new".to_string(),
+        ]);
+    } else if has_passphrase {
+        args.extend([
+            "-o".to_string(),
+            "StrictHostKeyChecking=accept-new".to_string(),
         ]);
     }
     append_common_ssh_flags(&mut args, spec);
@@ -615,7 +730,8 @@ pub fn build_ssh_interactive_args(spec: &SshTargetSpec, cwd: Option<&str>) -> Ve
 
 /// Expands a leading `~`, `~/`, or `~\` against the user's home directory.
 pub fn expand_tilde_path(raw: &str) -> PathBuf {
-    let trimmed = raw.trim();
+    let normalized = normalize_identity_file_path(raw);
+    let trimmed = normalized.as_str();
     if trimmed == "~" || trimmed.starts_with("~/") || trimmed.starts_with("~\\") {
         let home = {
             #[cfg(target_os = "windows")]
@@ -705,28 +821,183 @@ pub fn is_ssh_private_key_file_encrypted(path: &Path) -> bool {
     is_ssh_private_key_content_encrypted(&content)
 }
 
+/// Returns true if OpenSSH stderr indicates overly permissive private key file permissions.
+pub fn is_bad_key_permissions_error(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    lower.contains("unprotected private key")
+        || lower.contains("bad permissions")
+        || (lower.contains("permissions") && lower.contains("too open"))
+}
+
+/// Returns true if OpenSSH stderr indicates an unsupported private key format (e.g. PuTTY `.ppk`).
+pub fn is_unsupported_key_format_error(stderr: &str) -> bool {
+    let lower = stderr.to_lowercase();
+    if lower.contains("putty-user-key-file") {
+        return true;
+    }
+    lower.contains("load key")
+        && lower.contains("invalid format")
+        && !lower.contains("passphrase")
+        && !lower.contains("error in libcrypto")
+}
+
+/// Returns true if the file at `path` starts with the PuTTY `.ppk` header.
+pub fn is_putty_ppk_file(path: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 64];
+    let Ok(n) = file.read(&mut buf) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&buf[..n]);
+    head.starts_with("PuTTY-User-Key-File")
+}
+
 /// Returns true if OpenSSH stderr indicates a missing or rejected private key passphrase.
 pub fn is_passphrase_error(stderr: &str) -> bool {
+    if is_bad_key_permissions_error(stderr) {
+        return false;
+    }
     let lower = stderr.to_lowercase();
     lower.contains("incorrect passphrase")
         || lower.contains("bad passphrase")
         || lower.contains("enter passphrase")
         || lower.contains("error in libcrypto")
-        || (lower.contains("load key")
-            && (lower.contains("invalid format") || lower.contains("passphrase")))
+        || (lower.contains("load key") && lower.contains("passphrase"))
 }
 
-/// Extracts the key path from an OpenSSH `Load key "<path>": ...` error line, if present.
+/// Extracts the key path from an OpenSSH `Load key "<path>": ...`, `Trying private key: <path>`,
+/// or `Enter passphrase for key '<path>'` line, if present.
 pub fn extract_key_path_from_stderr(stderr: &str) -> Option<String> {
-    let idx = stderr.find("Load key \"")?;
-    let rest = &stderr[idx + "Load key \"".len()..];
-    let end = rest.find('"')?;
-    let path = rest[..end].trim();
-    if path.is_empty() {
-        None
-    } else {
-        Some(path.to_string())
+    if let Some(idx) = stderr.find("Load key \"") {
+        let rest = &stderr[idx + "Load key \"".len()..];
+        if let Some(end) = rest.find('"') {
+            let path = rest[..end].trim();
+            if !path.is_empty() {
+                return Some(path.to_string());
+            }
+        }
     }
+    if let Some(idx) = stderr.find("Enter passphrase for key '") {
+        let rest = &stderr[idx + "Enter passphrase for key '".len()..];
+        if let Some(end) = rest.find('\'') {
+            let path = rest[..end].trim();
+            if !path.is_empty() {
+                return Some(path.to_string());
+            }
+        }
+    }
+    if let Some(idx) = stderr.find("Trying private key: ") {
+        let rest = &stderr[idx + "Trying private key: ".len()..];
+        let line = rest.lines().next().unwrap_or("").trim();
+        if !line.is_empty() {
+            return Some(line.to_string());
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SshKeyAuthDiagnosis {
+    PassphraseRequired { key_path: String },
+    BadKeyPermissions { detail: String, hint: String },
+    UnsupportedKeyFormat { detail: String, hint: String },
+    AskpassFailed { detail: String, hint: String },
+    PublicKeyRejected { detail: String, hint: String },
+}
+
+fn bad_key_permissions_hint() -> String {
+    if cfg!(target_os = "windows") {
+        "Private key file permissions are too open. Restrict access to your user only (Windows: right-click → Properties → Security → disable inheritance and remove other users, or run `icacls <key> /inheritance:r /grant:r \"%USERNAME%:R\"`).".to_string()
+    } else {
+        "Private key file permissions are too open. Run `chmod 600 <key>` and try again."
+            .to_string()
+    }
+}
+
+/// Classifies OpenSSH key authentication failure output (including `-vv` debug output).
+pub fn classify_debug_ssh_auth_output(
+    spec: &SshTargetSpec,
+    debug_stderr: &str,
+) -> Option<SshKeyAuthDiagnosis> {
+    let lower = debug_stderr.to_lowercase();
+    if is_bad_key_permissions_error(debug_stderr) {
+        return Some(SshKeyAuthDiagnosis::BadKeyPermissions {
+            detail: "SSH private key file permissions are too open.".to_string(),
+            hint: bad_key_permissions_hint(),
+        });
+    }
+    if is_unsupported_key_format_error(debug_stderr) {
+        return Some(SshKeyAuthDiagnosis::UnsupportedKeyFormat {
+            detail: "SSH private key format is not supported by OpenSSH.".to_string(),
+            hint: "Convert the key to OpenSSH format (for PuTTY `.ppk` files, open in PuTTYgen → Conversions → Export OpenSSH key) and try again.".to_string(),
+        });
+    }
+    let askpass_exec_failed = lower.contains("createprocessw failed")
+        || lower.contains("ssh_askpass: exec")
+        || lower.contains("failed to exec")
+        || lower.lines().any(|line| {
+            line.contains("askpass")
+                && (line.contains("no such file")
+                    || line.contains("permission denied")
+                    || line.contains("not found")
+                    || line.contains("error:"))
+        });
+    if askpass_exec_failed {
+        return Some(SshKeyAuthDiagnosis::AskpassFailed {
+            detail: "Failed to run Dockyard's SSH askpass helper to supply the passphrase."
+                .to_string(),
+            hint: "Ensure Dockyard is installed in a readable path or load the key into ssh-agent (`ssh-add`).".to_string(),
+        });
+    }
+    if is_passphrase_error(debug_stderr) {
+        let key_path = extract_key_path_from_stderr(debug_stderr)
+            .or_else(|| spec.identity_file.clone())
+            .unwrap_or_default();
+        return Some(SshKeyAuthDiagnosis::PassphraseRequired { key_path });
+    }
+    if spec.key_passphrase.is_some()
+        && lower.contains("sign_and_send_pubkey")
+        && (lower.contains("permission denied") || lower.contains("no more authentication methods"))
+    {
+        return Some(SshKeyAuthDiagnosis::PublicKeyRejected {
+            detail: "SSH key unlocked successfully, but the remote server rejected the public key."
+                .to_string(),
+            hint: format!(
+                "Verify that the matching `.pub` key is present in `~/.ssh/authorized_keys` for {} and that the SSH username is correct.",
+                spec.destination()
+            ),
+        });
+    }
+    None
+}
+
+async fn probe_ssh_key_auth_debug(spec: &SshTargetSpec) -> Option<String> {
+    let ssh_bin = find_ssh_binary();
+    let mut args = vec!["-vv".to_string(), "-T".to_string()];
+    append_auth_mode_flags(&mut args, spec);
+    args.extend(["-o".to_string(), "ConnectTimeout=5".to_string()]);
+    append_common_ssh_flags(&mut args, spec);
+    args.push("--".to_string());
+    args.push(spec.destination());
+    args.push("true".to_string());
+
+    let mut cmd = hidden_command(&ssh_bin);
+    cmd.args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    apply_ssh_auth_env(&mut cmd, spec).ok()?;
+
+    let output = timeout(Duration::from_secs(6), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    (!stderr.trim().is_empty()).then_some(stderr)
 }
 
 async fn resolve_candidate_identity_files(spec: &SshTargetSpec) -> Vec<(String, PathBuf)> {
@@ -779,30 +1050,62 @@ async fn resolve_candidate_identity_files(spec: &SshTargetSpec) -> Vec<(String, 
     out
 }
 
-/// Checks whether a failed SSH key authentication attempt requires a passphrase,
-/// returning the key path (which may be empty if unknown) when a passphrase prompt should be shown.
-pub async fn detect_passphrase_required(spec: &SshTargetSpec, raw_error: &str) -> Option<String> {
+/// Diagnoses a failed SSH key authentication attempt to distinguish passphrase prompts/rejections
+/// from bad key permissions, unsupported key formats (e.g. `.ppk`), askpass errors, or server rejections.
+pub async fn diagnose_ssh_key_auth_failure(
+    spec: &SshTargetSpec,
+    raw_error: &str,
+) -> Option<SshKeyAuthDiagnosis> {
     if spec.auth_method != SshAuthMethod::Key {
         return None;
     }
-    if is_passphrase_error(raw_error) {
-        let key_path = extract_key_path_from_stderr(raw_error)
-            .or_else(|| spec.identity_file.clone())
-            .unwrap_or_default();
-        return Some(key_path);
+    if let Some(diag) = classify_debug_ssh_auth_output(spec, raw_error) {
+        return Some(diag);
     }
     let lower = raw_error.to_lowercase();
-    if spec.key_passphrase.is_none()
-        && (lower.contains("permission denied")
-            || lower.contains("no more authentication methods"))
-    {
-        for (display, expanded) in resolve_candidate_identity_files(spec).await {
-            if is_ssh_private_key_file_encrypted(&expanded) {
-                return Some(display);
+    let is_auth_or_format_failure = lower.contains("permission denied")
+        || lower.contains("no more authentication methods")
+        || lower.contains("invalid format");
+    if is_auth_or_format_failure {
+        let candidates = resolve_candidate_identity_files(spec).await;
+        for (_, expanded) in &candidates {
+            if is_putty_ppk_file(expanded) {
+                return Some(SshKeyAuthDiagnosis::UnsupportedKeyFormat {
+                    detail: "SSH private key appears to be a PuTTY `.ppk` file.".to_string(),
+                    hint: "Convert the `.ppk` key to OpenSSH format (in PuTTYgen → Conversions → Export OpenSSH key) and select the converted file.".to_string(),
+                });
+            }
+        }
+        if lower.contains("permission denied")
+            || lower.contains("no more authentication methods")
+        {
+            if spec.key_passphrase.is_some() {
+                if let Some(debug_out) = probe_ssh_key_auth_debug(spec).await {
+                    if let Some(diag) = classify_debug_ssh_auth_output(spec, &debug_out) {
+                        return Some(diag);
+                    }
+                }
+            } else {
+                for (display, expanded) in candidates {
+                    if is_ssh_private_key_file_encrypted(&expanded) {
+                        return Some(SshKeyAuthDiagnosis::PassphraseRequired {
+                            key_path: display,
+                        });
+                    }
+                }
             }
         }
     }
     None
+}
+
+/// Checks whether a failed SSH key authentication attempt requires a passphrase,
+/// returning the key path (which may be empty if unknown) when a passphrase prompt should be shown.
+pub async fn detect_passphrase_required(spec: &SshTargetSpec, raw_error: &str) -> Option<String> {
+    match diagnose_ssh_key_auth_failure(spec, raw_error).await {
+        Some(SshKeyAuthDiagnosis::PassphraseRequired { key_path }) => Some(key_path),
+        _ => None,
+    }
 }
 
 /// Returns true if SSH stderr indicates `AllowTcpForwarding` / `AllowStreamLocalForwarding` is disabled.
@@ -816,6 +1119,15 @@ pub fn is_forwarding_prohibited(stderr: &str) -> bool {
 /// Maps raw SSH / Docker tunnel failures to clear troubleshooting guidance.
 pub fn ssh_error_hint(spec: &SshTargetSpec, raw_error: &str, ssh_connected: bool) -> String {
     let lower = raw_error.to_lowercase();
+    if !ssh_connected && is_bad_key_permissions_error(raw_error) {
+        return bad_key_permissions_hint();
+    }
+    if !ssh_connected && is_unsupported_key_format_error(raw_error) {
+        return "Convert the private key to OpenSSH format (for PuTTY `.ppk` files, use PuTTYgen → Conversions → Export OpenSSH key).".to_string();
+    }
+    if !ssh_connected && lower.contains("too many authentication failures") {
+        return "Too many SSH keys were offered. Specify the exact Identity Key File in Settings so OpenSSH uses `IdentitiesOnly=yes`.".to_string();
+    }
     if !ssh_connected && spec.auth_method == SshAuthMethod::Key && is_passphrase_error(raw_error) {
         if spec.key_passphrase.is_some() {
             return "SSH key passphrase was rejected. Re-enter the passphrase and try again."
@@ -1404,30 +1716,50 @@ pub async fn test_ssh_target(req: &SshTargetTestRequest) -> SshTargetTestResult 
     let mut bridge = match SshDockerBridge::start_tunnel(spec.clone(), 12000).await {
         Ok(b) => b,
         Err(err) => {
-            if let Some(key_path) = detect_passphrase_required(&spec, &err).await {
-                let msg = if spec.key_passphrase.is_some() {
-                    "Incorrect SSH key passphrase.".to_string()
-                } else {
-                    "SSH private key requires a passphrase.".to_string()
-                };
-                let hint = if spec.key_passphrase.is_some() {
-                    "SSH key passphrase was rejected. Re-enter the passphrase and try again."
-                        .to_string()
-                } else {
-                    "This SSH private key is protected by a passphrase. Enter the passphrase to unlock it, or add the key to ssh-agent."
-                        .to_string()
-                };
-                return SshTargetTestResult {
-                    ok: false,
-                    server_version: None,
-                    os: None,
-                    architecture: None,
-                    resolved_endpoint: Some(spec.canonical_url()),
-                    error: Some(msg),
-                    hint: Some(hint),
-                    passphrase_required: Some(true),
-                    key_path: (!key_path.is_empty()).then_some(key_path),
-                };
+            if let Some(diag) = diagnose_ssh_key_auth_failure(&spec, &err).await {
+                match diag {
+                    SshKeyAuthDiagnosis::PassphraseRequired { key_path } => {
+                        let msg = if spec.key_passphrase.is_some() {
+                            "Incorrect SSH key passphrase.".to_string()
+                        } else {
+                            "SSH private key requires a passphrase.".to_string()
+                        };
+                        let hint = if spec.key_passphrase.is_some() {
+                            "SSH key passphrase was rejected. Re-enter the passphrase and try again."
+                                .to_string()
+                        } else {
+                            "This SSH private key is protected by a passphrase. Enter the passphrase to unlock it, or add the key to ssh-agent."
+                                .to_string()
+                        };
+                        return SshTargetTestResult {
+                            ok: false,
+                            server_version: None,
+                            os: None,
+                            architecture: None,
+                            resolved_endpoint: Some(spec.canonical_url()),
+                            error: Some(msg),
+                            hint: Some(hint),
+                            passphrase_required: Some(true),
+                            key_path: (!key_path.is_empty()).then_some(key_path),
+                        };
+                    }
+                    SshKeyAuthDiagnosis::BadKeyPermissions { detail, hint }
+                    | SshKeyAuthDiagnosis::UnsupportedKeyFormat { detail, hint }
+                    | SshKeyAuthDiagnosis::AskpassFailed { detail, hint }
+                    | SshKeyAuthDiagnosis::PublicKeyRejected { detail, hint } => {
+                        return SshTargetTestResult {
+                            ok: false,
+                            server_version: None,
+                            os: None,
+                            architecture: None,
+                            resolved_endpoint: Some(spec.canonical_url()),
+                            error: Some(detail),
+                            hint: Some(hint),
+                            passphrase_required: None,
+                            key_path: None,
+                        };
+                    }
+                }
             }
             let hint = ssh_error_hint(&spec, &err, false);
             return SshTargetTestResult {
@@ -1829,11 +2161,96 @@ Host staging
         assert!(is_passphrase_error("Enter passphrase for key '/home/me/.ssh/id_rsa':"));
         assert!(is_passphrase_error("Load key \"~/.ssh/id_ed25519\": error in libcrypto"));
         assert!(!is_passphrase_error("Permission denied (publickey)."));
+        assert!(!is_passphrase_error("WARNING: UNPROTECTED PRIVATE KEY FILE!\nPermissions 0644 are too open.\nLoad key \"~/.ssh/id_ed25519\": bad permissions"));
+        assert!(!is_passphrase_error("Load key \"C:\\keys\\vps.ppk\": invalid format"));
 
         let no_pp = parse_ssh_url("ssh://deploy@vps.test", Some("~/.ssh/id_ed25519"), None).unwrap();
         assert!(ssh_error_hint(&no_pp, stderr, false).contains("protected by a passphrase"));
 
         let with_pp = no_pp.with_auth(SshAuthMethod::Key, Some("wrong".into()));
         assert!(ssh_error_hint(&with_pp, stderr, false).contains("rejected"));
+    }
+
+    #[test]
+    fn normalizes_quoted_identity_file_paths() {
+        assert_eq!(
+            normalize_identity_file_path("  \"C:\\Users\\dev\\.ssh\\id_ed25519\"  "),
+            "C:\\Users\\dev\\.ssh\\id_ed25519"
+        );
+        assert_eq!(
+            normalize_identity_file_path("'~/.ssh/id_rsa'"),
+            "~/.ssh/id_rsa"
+        );
+        assert_eq!(normalize_identity_file_path("\"\""), "");
+
+        let spec = parse_ssh_url(
+            "ssh://deploy@vps.test",
+            Some("\"C:\\Users\\dev\\.ssh\\id_ed25519\""),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            spec.identity_file.as_deref(),
+            Some("C:\\Users\\dev\\.ssh\\id_ed25519")
+        );
+    }
+
+    #[test]
+    fn sets_strict_host_key_and_identities_only_flags_for_key_auth() {
+        let with_key = parse_ssh_url("ssh://deploy@vps.test", Some("~/.ssh/custom"), None).unwrap();
+        let tunnel_with_key = build_ssh_tunnel_args(&with_key, 50000);
+        assert!(tunnel_with_key.windows(2).any(|w| w == ["-o", "IdentitiesOnly=yes"]));
+        assert!(tunnel_with_key.windows(2).any(|w| w == ["-o", "StrictHostKeyChecking=accept-new"]));
+        assert!(tunnel_with_key.windows(2).any(|w| w == ["-o", "BatchMode=yes"]));
+
+        let with_pp = with_key.with_auth(SshAuthMethod::Key, Some("pp".into()));
+        let exec_with_pp = build_ssh_exec_args(&with_pp, "true");
+        assert!(exec_with_pp.windows(2).any(|w| w == ["-o", "IdentitiesOnly=yes"]));
+        assert!(exec_with_pp.windows(2).any(|w| w == ["-o", "StrictHostKeyChecking=accept-new"]));
+        assert!(exec_with_pp.windows(2).any(|w| w == ["-o", "KbdInteractiveAuthentication=no"]));
+
+        let no_key = parse_ssh_url("ssh://deploy@vps.test", None, None).unwrap();
+        let tunnel_no_key = build_ssh_tunnel_args(&no_key, 50000);
+        assert!(!tunnel_no_key.windows(2).any(|w| w == ["-o", "IdentitiesOnly=yes"]));
+        assert!(tunnel_no_key.windows(2).any(|w| w == ["-o", "StrictHostKeyChecking=accept-new"]));
+    }
+
+    #[test]
+    fn classifies_debug_ssh_key_auth_failures_accurately() {
+        let spec = parse_ssh_url("ssh://deploy@vps.test", Some("~/.ssh/id_ed25519"), None)
+            .unwrap()
+            .with_auth(SshAuthMethod::Key, Some("wrong-pass".into()));
+
+        let bad_pp = "debug1: Trying private key: /home/me/.ssh/id_ed25519\ndebug1: read_passphrase: requested to askpass\ndebug2: bad passphrase given, try again...\ndeploy@vps.test: Permission denied (publickey).";
+        assert_eq!(
+            classify_debug_ssh_auth_output(&spec, bad_pp),
+            Some(SshKeyAuthDiagnosis::PassphraseRequired {
+                key_path: "/home/me/.ssh/id_ed25519".to_string(),
+            })
+        );
+
+        let bad_perms = "WARNING: UNPROTECTED PRIVATE KEY FILE!\nPermissions 0644 for '/home/me/.ssh/id_ed25519' are too open.\nLoad key \"/home/me/.ssh/id_ed25519\": bad permissions";
+        assert!(matches!(
+            classify_debug_ssh_auth_output(&spec, bad_perms),
+            Some(SshKeyAuthDiagnosis::BadKeyPermissions { .. })
+        ));
+
+        let ppk_err = "Load key \"C:\\keys\\vps.ppk\": invalid format\ndeploy@vps.test: Permission denied (publickey).";
+        assert!(matches!(
+            classify_debug_ssh_auth_output(&spec, ppk_err),
+            Some(SshKeyAuthDiagnosis::UnsupportedKeyFormat { .. })
+        ));
+
+        let askpass_err = "debug1: read_passphrase: requested to askpass\nCreateProcessW failed error:2\ndeploy@vps.test: Permission denied (publickey).";
+        assert!(matches!(
+            classify_debug_ssh_auth_output(&spec, askpass_err),
+            Some(SshKeyAuthDiagnosis::AskpassFailed { .. })
+        ));
+
+        let rejected = "debug1: Trying private key: /home/me/.ssh/id_ed25519\ndebug1: read_passphrase: requested to askpass\ndebug3: sign_and_send_pubkey: signing using ssh-ed25519 SHA256:abc\ndebug1: No more authentication methods to try.\ndeploy@vps.test: Permission denied (publickey).";
+        assert!(matches!(
+            classify_debug_ssh_auth_output(&spec, rejected),
+            Some(SshKeyAuthDiagnosis::PublicKeyRejected { .. })
+        ));
     }
 }

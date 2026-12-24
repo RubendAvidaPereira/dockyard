@@ -263,7 +263,15 @@ pub fn resolve_host_shell_ssh_env(profile: &HostShellProfile) -> Vec<(&'static s
 }
 
 pub fn build_host_shell_command(profile: &HostShellProfile, cwd: Option<&str>) -> CommandBuilder {
-    let (program, args, native_cwd) = build_host_shell_program_and_args(profile, cwd);
+    let (program, mut args, native_cwd) = build_host_shell_program_and_args(profile, cwd);
+    let ssh_env = resolve_host_shell_ssh_env(profile);
+    if profile.kind == HostShellKind::Ssh
+        && !ssh_env.is_empty()
+        && !args.iter().any(|a| a == "StrictHostKeyChecking=accept-new")
+    {
+        args.insert(0, "StrictHostKeyChecking=accept-new".to_string());
+        args.insert(0, "-o".to_string());
+    }
     let mut cmd = CommandBuilder::new(program);
     if !args.is_empty() {
         cmd.args(args);
@@ -271,7 +279,7 @@ pub fn build_host_shell_command(profile: &HostShellProfile, cwd: Option<&str>) -
     if let Some(dir) = native_cwd {
         cmd.cwd(dir);
     }
-    for (key, val) in resolve_host_shell_ssh_env(profile) {
+    for (key, val) in ssh_env {
         cmd.env(key, val);
     }
     cmd.env("TERM", "xterm-256color");

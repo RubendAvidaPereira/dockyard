@@ -13,8 +13,8 @@ use tokio::time::{Duration, sleep};
 use crate::config::settings::load_settings;
 use crate::config::ssh_secrets;
 use crate::infrastructure::ssh::{
-    SshDockerBridge, SshTargetSpec, detect_passphrase_required, is_forwarding_prohibited,
-    is_ssh_url, parse_ssh_url, ssh_error_hint,
+    SshDockerBridge, SshKeyAuthDiagnosis, SshTargetSpec, diagnose_ssh_key_auth_failure,
+    is_forwarding_prohibited, is_ssh_url, parse_ssh_url, ssh_error_hint,
 };
 #[cfg(target_os = "windows")]
 use crate::infrastructure::wsl::{list_wsl_distros, rank_wsl_candidates};
@@ -1103,28 +1103,38 @@ impl DockerClientManager {
                 if gen != self.connect_generation.load(Ordering::SeqCst) {
                     return self.get_status().await;
                 }
-                if let Some(key_path) = detect_passphrase_required(&spec, &err).await {
-                    let msg = if spec.key_passphrase.is_some() {
-                        "Incorrect SSH key passphrase.".to_string()
-                    } else {
-                        "SSH private key requires a passphrase.".to_string()
-                    };
-                    let hint = if spec.key_passphrase.is_some() {
-                        "SSH key passphrase was rejected. Re-enter the passphrase and try again."
-                            .to_string()
-                    } else {
-                        "This SSH private key is protected by a passphrase. Enter the passphrase to unlock it, or add the key to ssh-agent."
-                            .to_string()
-                    };
-                    return self
-                        .set_disconnected_with_ssh_auth(
-                            config,
-                            msg,
-                            Some(hint),
-                            Some(true),
-                            (!key_path.is_empty()).then_some(key_path),
-                        )
-                        .await;
+                if let Some(diag) = diagnose_ssh_key_auth_failure(&spec, &err).await {
+                    match diag {
+                        SshKeyAuthDiagnosis::PassphraseRequired { key_path } => {
+                            let msg = if spec.key_passphrase.is_some() {
+                                "Incorrect SSH key passphrase.".to_string()
+                            } else {
+                                "SSH private key requires a passphrase.".to_string()
+                            };
+                            let hint = if spec.key_passphrase.is_some() {
+                                "SSH key passphrase was rejected. Re-enter the passphrase and try again."
+                                    .to_string()
+                            } else {
+                                "This SSH private key is protected by a passphrase. Enter the passphrase to unlock it, or add the key to ssh-agent."
+                                    .to_string()
+                            };
+                            return self
+                                .set_disconnected_with_ssh_auth(
+                                    config,
+                                    msg,
+                                    Some(hint),
+                                    Some(true),
+                                    (!key_path.is_empty()).then_some(key_path),
+                                )
+                                .await;
+                        }
+                        SshKeyAuthDiagnosis::BadKeyPermissions { detail, hint }
+                        | SshKeyAuthDiagnosis::UnsupportedKeyFormat { detail, hint }
+                        | SshKeyAuthDiagnosis::AskpassFailed { detail, hint }
+                        | SshKeyAuthDiagnosis::PublicKeyRejected { detail, hint } => {
+                            return self.set_disconnected(config, detail, Some(hint)).await;
+                        }
+                    }
                 }
                 let hint = ssh_error_hint(&spec, &err, false);
                 return self.set_disconnected(config, err, Some(hint)).await;

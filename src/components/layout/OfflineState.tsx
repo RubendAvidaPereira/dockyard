@@ -131,7 +131,9 @@ export const OfflineState: React.FC<OfflineStateProps> = ({ status, onRetry }) =
             )}
 
             <p className="text-xs text-secondary mb-4">
-              Retrying automatically in the background...
+              {status?.sshPassphraseRequired
+                ? 'Waiting for SSH key passphrase to unlock this connection.'
+                : 'Retrying automatically in the background...'}
             </p>
           </>
         )}

@@ -180,6 +180,7 @@ export const SshTargetsSection: React.FC = () => {
     setUsernameDraft('')
     setPortDraft('22')
     setAuthMethodDraft('key')
+    setIdentityFileDraft('')
     setPasswordDraft('')
     setPassphraseDraft('')
     setClearSavedPassphrase(false)
@@ -383,12 +384,23 @@ export const SshTargetsSection: React.FC = () => {
         queryClient.invalidateQueries({ queryKey: queryKeys.settings })
       ])
       if (status.connected) {
+        if (testResult?.key === target.id) {
+          setTestResult(null)
+        }
         addToast({
           title: 'Connected to remote VPS',
           description: status.targetLabel,
           variant: 'success'
         })
       } else if (!status.sshPassphraseRequired) {
+        setTestResult({
+          key: target.id,
+          result: {
+            ok: false,
+            error: status.error || 'Unable to connect to remote Docker Engine',
+            hint: status.hint
+          }
+        })
         addToast({
           title: 'SSH connection failed',
           description: status.error || 'Unable to connect to remote Docker Engine',
@@ -994,7 +1006,7 @@ export const SshTargetsSection: React.FC = () => {
                   remoteSocket: remoteSocketDraft,
                   password: passwordDraft,
                   passphrase: passphraseDraft,
-                  targetId: editingId ?? undefined
+                  targetId: editingId && !clearSavedPassphrase ? editingId : undefined
                 })
               }}
             >

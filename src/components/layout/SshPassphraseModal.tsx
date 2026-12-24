@@ -55,10 +55,18 @@ export const SshPassphraseModal: React.FC = () => {
           { suppressPassphrasePrompt: true }
         )
 
-        if (!next.connected && next.sshPassphraseRequired) {
-          setError(next.error || 'Incorrect SSH key passphrase.')
-          setPassphrase('')
-          setTimeout(() => inputRef.current?.focus(), 20)
+        if (!next.connected) {
+          await queryClient.invalidateQueries({ queryKey: queryKeys.engineStatus })
+          if (next.sshPassphraseRequired) {
+            setError(next.error || 'Incorrect SSH key passphrase.')
+            setPassphrase('')
+            setTimeout(() => inputRef.current?.focus(), 20)
+            return
+          }
+          const detail = [next.error || 'Could not reach remote Docker Engine.', next.hint]
+            .filter(Boolean)
+            .join(' ')
+          setError(detail)
           return
         }
 
@@ -78,19 +86,11 @@ export const SshPassphraseModal: React.FC = () => {
         ])
 
         closeSshPassphrasePrompt()
-        if (next.connected) {
-          addToast({
-            title: 'Connected to remote VPS',
-            description: next.targetLabel,
-            variant: 'success'
-          })
-        } else {
-          addToast({
-            title: 'SSH connection failed',
-            description: next.error || 'Could not reach remote Docker Engine',
-            variant: 'warning'
-          })
-        }
+        addToast({
+          title: 'Connected to remote VPS',
+          description: next.targetLabel,
+          variant: 'success'
+        })
       } else if (sshPassphrasePrompt.mode === 'test' && sshPassphrasePrompt.testRequest) {
         const res = await window.harbor.testSshTarget({
           ...sshPassphrasePrompt.testRequest,
@@ -104,7 +104,7 @@ export const SshPassphraseModal: React.FC = () => {
           return
         }
 
-        if (sshPassphrasePrompt.targetId) {
+        if (res.ok && sshPassphrasePrompt.targetId) {
           await window.harbor.setSshTargetPassphrase(
             sshPassphrasePrompt.targetId,
             passphrase,
