@@ -4,13 +4,13 @@
   <h1>Dockyard</h1>
 
   <p>
-    <strong>A fast, lightweight Docker GUI for Windows, WSL2, and Linux.</strong><br />
-    Built natively with Rust and Tauri v2, with an integrated MCP server for AI coding tools.
+    <strong>A fast, lightweight Docker GUI for Windows, WSL2, Linux, and remote SSH hosts.</strong><br />
+    Built natively with Rust and Tauri v2 — with a customizable 2D dashboard, integrated terminal drawer, and an 80-tool MCP server for AI coding tools.
   </p>
 
   <p>
     <a href="https://github.com/RubendAvidaPereira/dockyard/releases/latest"><img src="https://img.shields.io/github/v/release/RubendAvidaPereira/dockyard?style=flat-square&label=release" alt="Latest Release" /></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20WSL2%20%7C%20Linux-0078D4?style=flat-square" alt="Windows, WSL2 & Linux" />
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20WSL2%20%7C%20Linux%20%7C%20SSH-0078D4?style=flat-square" alt="Windows, WSL2, Linux & SSH" />
     <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri%20v2-DEA584?style=flat-square&logo=rust" alt="Rust + Tauri v2" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22C55E?style=flat-square" alt="MIT License" /></a>
   </p>
@@ -21,6 +21,7 @@
     <a href="#features">Features</a> •
     <a href="#installation">Installation</a> •
     <a href="#mcp-server">MCP Server</a> •
+    <a href="#cli--environment-options">CLI &amp; Env</a> •
     <a href="#building-from-source">Build from Source</a> •
     <a href="#contributing">Contributing</a>
   </p>
@@ -34,12 +35,12 @@
 
 ## Why Dockyard?
 
-Managing local containers shouldn't require a heavy Electron runtime eating gigabytes of memory in the background. **Dockyard** uses a native Rust backend and OS webview to stay fast, responsive, and light on system resources.
+Managing containers shouldn't require a heavy Electron runtime eating gigabytes of memory in the background. **Dockyard** pairs a native Rust backend with your OS webview to stay fast, responsive, and light on resources.
 
-- **Minimal footprint:** Starts in a fraction of a second, idles quietly in the system tray, and ships as a small installer or standalone portable archive.
+- **Minimal footprint:** Starts quickly, idles quietly in the system tray, and ships as a compact installer or standalone portable archive.
 - **Direct WSL2 support (no Docker Desktop required):** Connects straight to `dockerd` inside any WSL2 Linux distribution, automatically discovering and waking distros in the background without flashing console windows.
-- **Complete day-to-day workflow:** Manage containers, Compose stacks, live logs, terminals, container and volume filesystems, images, networks, and `daemon.json` from one clean interface.
-- **Built-in MCP server:** Optionally expose 80 Docker tools over HTTP or stdio so AI assistants like Claude Desktop, Cursor, and Windsurf can inspect containers, triage logs, and manage stacks alongside you.
+- **Local & remote SSH in one place:** Switch effortlessly between Windows, WSL2, Linux Unix sockets, and remote VPS Docker Engines over built-in `ssh://` tunnels with key, passphrase, and password authentication.
+- **Built-in MCP server:** Optionally expose **80 Docker tools** over Streamable HTTP or stdio so AI assistants like Claude Desktop, Cursor, and Windsurf can inspect containers, triage logs, and manage stacks safely.
 
 ---
 
@@ -49,6 +50,8 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
 | --- | --- | --- | --- | --- |
 | **Architecture** | Native Rust + Tauri v2 | Electron + Managed VM | Electron | Web UI (Docker container) |
 | **Direct WSL2 `dockerd`** | Native auto-discovery & wake | Uses its own WSL2 distro | Podman machine VM | Manual socket mount |
+| **Built-in Remote `ssh://`** | Keys, passphrases & passwords | Context CLI | Remote connections | Agent / API |
+| **Customizable 2D Dashboard** | Drag-and-drop 60-col grid | Fixed | Fixed | Fixed |
 | **Built-in AI / MCP Server** | 80 tools (HTTP & stdio) | — | — | — |
 | **Portable Mode** | Yes (`portable.flag`) | — | — | — |
 | **Telemetry** | None | Optional / default on | Optional | Optional |
@@ -58,42 +61,54 @@ Managing local containers shouldn't require a heavy Electron runtime eating giga
 
 ## Features
 
-### Docker Engine & WSL2 Connectivity
-- **Automatic target detection:** Connects to the Windows Docker pipe, installed WSL2 distributions, or `/var/run/docker.sock` on Linux out of the box.
-- **Built-in `ssh://` & remote endpoints:** Connect directly to remote VPS Docker Engines over built-in `ssh://` tunnels (using SSH keys / `~/.ssh/config` or username & password) alongside `npipe://`, `unix://`, `tcp://`, `http://`, and `https://` endpoints from the **Hosts** tab or titlebar switcher.
+### 1. Customizable 2D Dashboard & Live Telemetry
+- **Freeform 2D widget grid:** Drag, drop, and resize widgets across a responsive 60-column grid with span/height presets, spacer widgets, toggleable KPI cards, and one-click layout reset.
+- **Live host telemetry:** Real-time CPU and engine-RAM-scaled memory usage charts, disk breakdown, container health summary, top resource consumers, exposed ports, networks overview, and quick actions.
+- **Built-in Host Switcher widget:** Jump between local engines, WSL2 distributions, and saved remote SSH hosts directly from your dashboard.
+
+### 2. Multi-Host Connectivity (Windows, WSL2, Linux & Remote SSH)
+- **Automatic target detection:** Connects to the Windows Docker pipe (`//./pipe/docker_engine`), installed WSL2 distributions (with background wake), or Linux Unix / Rootless sockets (`/var/run/docker.sock`) out of the box.
+- **Built-in `ssh://` remote tunnels:** Connect straight to remote VPS Docker Engines with no manual `ssh -L` tunnels required:
+  - **SSH Key & `~/.ssh/config` import:** Scan and import host aliases from `~/.ssh/config`, select an explicit identity key file (automatically using `IdentitiesOnly=yes` and `StrictHostKeyChecking=accept-new`), and quote-normalize pasted Windows paths.
+  - **Encrypted passphrase storage & on-demand prompts:** Store SSH key passphrases encrypted in the OS user store (Windows DPAPI) or keep them session-only; when an encrypted key isn't loaded in `ssh-agent`, Dockyard prompts you on demand, verifies authentication before saving, and surfaces clear diagnostics for wrong passphrases, bad key permissions, unsupported `.ppk` formats, or rejected public keys.
+  - **Username & password authentication:** Optionally authenticate with saved or session-only passwords via Dockyard's built-in `SSH_ASKPASS` helper.
+- **Dedicated Hosts view & quick switchers:** Manage all targets and custom `npipe://`, `unix://`, `tcp://`, `http://`, and `https://` endpoints from the **Hosts** page, titlebar Engine Switcher, or Command Palette (`Ctrl+K` / `Cmd+K`).
 - **`daemon.json` editor:** Edit Windows, WSL2, or Linux Docker daemon configurations with live JSON validation, automatic `.bak` backups, and one-click daemon restarts.
-- **Docker Engine updates:** Automatically check for recent Docker Engine releases across WSL2, Linux, SSH, Windows, and custom endpoints; run one-click streamed upgrades (including companion packages like Buildx, Compose v2, and `containerd.io`), opt-in `docker.io` → official `docker-ce` APT repository migration, or Host Terminal handoff with configurable safe auto-update settings.
+- **Docker Engine Updater:** Automatically check for recent Docker Engine releases across WSL2, Linux, SSH, Windows, and custom endpoints; run one-click streamed upgrades (including Buildx, Compose v2, and `containerd.io`), benefit from APT guards against broken third-party repositories, opt in to `docker.io` → official `docker-ce` migration, or hand off to the Host Terminal.
 
-### Containers, Terminals & Files
-- **Container lifecycle:** Create, start, stop, restart, pause, rename, commit, remove, and prune containers.
-- **Live metrics & inspection:** Real-time CPU, memory, network, and disk I/O charts, running process lists (`top`), mount tables, health checks, and raw JSON inspection.
-- **Integrated terminals:** Open interactive `xterm.js` shells inside running containers, or launch multi-tab host, WSL2, and remote SSH shell sessions directly in Dockyard.
-- **Filesystem browser:** Browse, view, edit, upload, download, rename, and delete files inside containers without leaving the app.
+### 3. Containers, Compose Stacks & Live Activity
+- **Container lifecycle & inspection:** Create, start, stop, restart, pause, unpause, rename, commit, remove, and prune containers — with live stats, running process lists (`top`), mount tables, health checks, and raw JSON inspection.
+- **Container filesystem browser:** Browse, view, edit, upload, download, rename, and delete files inside containers directly in the app.
+- **Docker Compose stacks:** Author `compose.yaml` and `.env` inline or link existing project directories on disk with streamed output for `up`, `down`, `start`, `stop`, `restart`, and `pull`, optional **auto-launch** on connect, and immediate modal close when launching stacks.
+- **One-click task cancellation:** Cancel running Compose operations, image pulls, and long-running tasks directly from the footer activity bar.
+- **Live Activity view:** Dedicated sidebar tab streaming real-time Docker Engine events across containers, images, volumes, and networks.
+- **Sortable data tables:** Click column headers across management tables to sort quickly without losing context.
 
-### Docker Compose Stacks
-- **Inline or project-linked stacks:** Author `compose.yaml` and `.env` directly inside Dockyard or link existing Compose directories on disk.
-- **Streaming operations:** Watch real-time output for `up`, `down`, `start`, `stop`, `restart`, and `pull`.
-- **Auto-launch:** Optionally start selected stacks automatically whenever Dockyard connects to your Docker Engine.
+### 4. IDE-Style Bottom Terminal Drawer & Integrated Shells
+- **Dockable multi-tab drawer:** Open a collapsible, resizable, and maximizable bottom `xterm.js` terminal drawer from any page.
+- **Local, WSL2, SSH & container shells:** Launch PowerShell 7, Windows PowerShell, Command Prompt, Git Bash, WSL2 distros, Linux shells (`/bin/bash`, `zsh`, `fish`, `sh`), saved remote SSH host sessions, and container exec shells side by side.
 
-### Logs, Images, Volumes & Networks
-- **Log streaming & error grouping:** Tail a single container or multiplex multiple containers side-by-side with ANSI colors, regex search, context lines, and automatic grouping of recurring errors.
-- **Images:** Pull images with per-layer progress, inspect layer history, manage tags, and prune unused layers.
-- **Volumes:** Browse, edit, and delete files inside Docker volumes, export/import volumes as `.tar.gz` archives, and clone volumes in one click.
+### 5. Logs, Images, Volumes & Networks
+- **Fast log streaming & error grouping:** Tail a single container or multiplex multiple containers side by side with ANSI color rendering, regex search, context lines, automatic grouping of recurring errors, and fast log downloads.
+- **Images:** Pull images with per-layer progress, inspect layer history, manage tags, and prune all unused images via Docker API filters.
+- **Volumes:** Browse, view, edit, upload, download, rename, and delete files inside Docker volumes; export/import `.tar.gz` archives; clone volumes in one click; and prune all unused volumes via Docker API filters.
 - **Networks:** Create, inspect, prune, and attach or detach containers dynamically.
 
 <p align="center">
   <img src="assets/screenshots/logs_viewer.png" alt="Dockyard Logs Viewer" width="840" />
 </p>
 
-### Desktop Experience
-- **System tray control center:** Check engine status and running container counts, switch WSL2/Docker targets, toggle the MCP server, and jump to any view from the tray.
-- **Flexible startup & portable mode:** Optional login autostart, launch minimized to tray, dark and light themes, and full portable data support.
+### 6. Themes, Footer Progress & Desktop Experience
+- **Aesthetic & Arcade Retro themes:** Switch between the calm, modern **Aesthetic** style and the neon synthwave **Arcade Retro** style, paired with **Dark**, **Light**, or **System** color modes and **6 shared color presets** (*Pastel Blue*, *Ocean Cyan*, *Synth Violet*, *Arcade Rose*, *Emerald Mint*, and *Sunset Amber*).
+- **Live Command Activity footer:** Track active operations with pulsing green status indicators, a stable full-window progress bar, and inline cancel controls.
+- **Automatic app updates:** Periodic background update checks (every 30 minutes) with an in-app updater modal and release progress tracking.
+- **System tray & portable mode:** Monitor engine status and running container counts, switch targets, toggle the MCP server, jump to any view from the tray, configure login autostart / minimize-to-tray, or run completely portably with `portable.flag`.
 
 ---
 
 ## Installation
 
-> **Prerequisite:** Dockyard is a Docker client and requires a running Docker Engine—for example, `docker-ce` inside WSL2 on Windows, native Docker Engine on Linux, Docker Desktop, or a reachable remote Docker host.
+> **Prerequisite:** Dockyard is a Docker client and requires a running Docker Engine — for example, `docker-ce` inside WSL2 on Windows, native Docker Engine on Linux, Docker Desktop, or a reachable remote Docker host.
 
 ### Windows Installer (`.msi`) — Recommended
 1. Download `Dockyard_<version>_x64_en-US.msi` from [**GitHub Releases**](https://github.com/RubendAvidaPereira/dockyard/releases/latest).
@@ -185,7 +200,7 @@ For clients that spawn stdio servers directly (such as Claude Desktop, Cursor, o
 | `--minimized` | `Dockyard.exe --minimized` | Starts Dockyard directly in the system tray without opening the main window. |
 | `--autostart` | `Dockyard.exe --autostart` | Used by OS login autostart; respects the *Start Minimized* preference. |
 | `DOCKYARD_USER_DATA` | `DOCKYARD_USER_DATA=/custom/path` | Overrides the configuration directory (`%APPDATA%\dockyard` on Windows, `~/.config/dockyard` on Linux). |
-| `portable.flag` | Empty file next to `Dockyard.exe` | Stores `settings.json` and `stacks.json` in `.\data\` beside the executable. |
+| `portable.flag` | Empty file next to `Dockyard.exe` | Stores `settings.json`, `ssh_secrets.json`, and `stacks.json` in `.\data\` beside the executable. |
 
 ---
 
