@@ -76,6 +76,10 @@ Managing containers shouldn't require a heavy Electron runtime eating gigabytes 
 - **`daemon.json` editor:** Edit Windows, WSL2, or Linux Docker daemon configurations with live JSON validation, automatic `.bak` backups, and one-click daemon restarts.
 - **Docker Engine Updater:** Automatically check for recent Docker Engine releases across WSL2, Linux, SSH, Windows, and custom endpoints; run one-click streamed upgrades (including Buildx, Compose v2, and `containerd.io`), benefit from APT guards against broken third-party repositories, opt in to `docker.io` → official `docker-ce` migration, or hand off to the Host Terminal.
 
+<p align="center">
+  <img src="assets/screenshots/hosts_ssh.png" alt="Dockyard Docker Hosts and Remote SSH Targets" width="840" />
+</p>
+
 ### 3. Containers, Compose Stacks & Live Activity
 - **Container lifecycle & inspection:** Create, start, stop, restart, pause, unpause, rename, commit, remove, and prune containers — with live stats, running process lists (`top`), mount tables, health checks, and raw JSON inspection.
 - **Container filesystem browser:** Browse, view, edit, upload, download, rename, and delete files inside containers directly in the app.
@@ -87,6 +91,10 @@ Managing containers shouldn't require a heavy Electron runtime eating gigabytes 
 ### 4. IDE-Style Bottom Terminal Drawer & Integrated Shells
 - **Dockable multi-tab drawer:** Open a collapsible, resizable, and maximizable bottom `xterm.js` terminal drawer from any page.
 - **Local, WSL2, SSH & container shells:** Launch PowerShell 7, Windows PowerShell, Command Prompt, Git Bash, WSL2 distros, Linux shells (`/bin/bash`, `zsh`, `fish`, `sh`), saved remote SSH host sessions, and container exec shells side by side.
+
+<p align="center">
+  <img src="assets/screenshots/containers_terminal.png" alt="Dockyard Containers View with Bottom Terminal Drawer" width="840" />
+</p>
 
 ### 5. Logs, Images, Volumes & Networks
 - **Fast log streaming & error grouping:** Tail a single container or multiplex multiple containers side by side with ANSI color rendering, regex search, context lines, automatic grouping of recurring errors, and fast log downloads.
@@ -103,6 +111,10 @@ Managing containers shouldn't require a heavy Electron runtime eating gigabytes 
 - **Live Command Activity footer:** Track active operations with pulsing green status indicators, a stable full-window progress bar, and inline cancel controls.
 - **Automatic app updates:** Periodic background update checks (every 30 minutes) with an in-app updater modal and release progress tracking.
 - **System tray & portable mode:** Monitor engine status and running container counts, switch targets, toggle the MCP server, jump to any view from the tray, configure login autostart / minimize-to-tray, or run completely portably with `portable.flag`.
+
+<p align="center">
+  <img src="assets/screenshots/retro_theme.png" alt="Dockyard Arcade Retro Theme (Arcade Rose)" width="840" />
+</p>
 
 ---
 
